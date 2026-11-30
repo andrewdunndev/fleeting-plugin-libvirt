@@ -50,6 +50,11 @@ type InstanceGroup struct {
 	reserved map[string]struct{}
 	// groupPeers maps each pool address to the members of its IOMMU group.
 	groupPeers map[string][]string
+	// A refusal closes creates until holdUntil; each consecutive refusal
+	// doubles the window. held is the refusal that opened it.
+	holdUntil time.Time
+	holdSteps int
+	held      error
 }
 
 var _ provider.InstanceGroup = (*InstanceGroup)(nil)
@@ -149,6 +154,14 @@ func (g *InstanceGroup) isInflight(name string) bool {
 	return ok
 }
 
+// After a refusal Increase answers from the last refusal, without running
+// admit_command, for refusalBackoff doubling per consecutive refusal up to
+// refusalBackoffMax. A successful create resets it.
+var (
+	refusalBackoff    = 15 * time.Second
+	refusalBackoffMax = 5 * time.Minute
+)
+
 var (
 	errAdmissionRefused = errors.New("admission refused")
 	errNoDevice         = errors.New("no free device in plugin_config.pci_devices")
@@ -205,6 +218,9 @@ func (g *InstanceGroup) Update(ctx context.Context, fn func(instance string, sta
 }
 
 func (g *InstanceGroup) Increase(ctx context.Context, n int) (int, error) {
+	if err := g.heldRefusal(); err != nil {
+		return 0, err
+	}
 	var errs []error
 	tried := map[string]bool{}
 	created := 0
@@ -216,13 +232,41 @@ func (g *InstanceGroup) Increase(ctx context.Context, n int) (int, error) {
 		if err := g.createOne(ctx, tried); err != nil {
 			errs = append(errs, err)
 			if errors.Is(err, errAdmissionRefused) || errors.Is(err, errLockTimedOut) || errors.Is(err, errNoDevice) {
+				g.holdRefusals(err)
 				break
 			}
 			continue
 		}
 		created++
 	}
+	if created > 0 {
+		g.mu.Lock()
+		g.holdSteps, g.holdUntil, g.held = 0, time.Time{}, nil
+		g.mu.Unlock()
+	}
 	return created, g.partial(created, "increase", errs)
+}
+
+func (g *InstanceGroup) heldRefusal() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.held == nil || !time.Now().Before(g.holdUntil) {
+		return nil
+	}
+	return fmt.Errorf("creates held for %s after a refusal: %w", time.Until(g.holdUntil).Round(time.Second), g.held)
+}
+
+func (g *InstanceGroup) holdRefusals(err error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	d := refusalBackoff
+	for i := 0; i < g.holdSteps && d < refusalBackoffMax; i++ {
+		d *= 2
+	}
+	d = min(d, refusalBackoffMax)
+	g.holdSteps++
+	g.holdUntil = time.Now().Add(d)
+	g.held = err
 }
 
 // partial hides errors once some work succeeded: fleeting's gRPC boundary
