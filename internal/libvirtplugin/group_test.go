@@ -1619,3 +1619,58 @@ func TestNWFilterReachesDomainXML(t *testing.T) {
 		}
 	}
 }
+
+func TestRefusalBackoffHoldsAndGrows(t *testing.T) {
+	old, oldMax := refusalBackoff, refusalBackoffMax
+	refusalBackoff, refusalBackoffMax = 200*time.Millisecond, 500*time.Millisecond
+	t.Cleanup(func() { refusalBackoff, refusalBackoffMax = old, oldMax })
+	dir := t.TempDir()
+	runs := filepath.Join(dir, "runs")
+	c := baseConfig()
+	c.AdmitCommand = `echo x >> ` + runs + `; ` + `[ -f ` + filepath.Join(dir, "ok") + ` ]`
+	c.LockFile = filepath.Join(dir, "lock")
+	g, f := newGroup(t, c, false)
+	count := func() int {
+		b, _ := os.ReadFile(runs)
+		return strings.Count(string(b), "x")
+	}
+
+	if n, err := g.Increase(context.Background(), 1); n != 0 || !errors.Is(err, errAdmissionRefused) {
+		t.Fatalf("first Increase = %d, %v", n, err)
+	}
+	for i := 0; i < 3; i++ {
+		if n, err := g.Increase(context.Background(), 1); n != 0 || !errors.Is(err, errAdmissionRefused) {
+			t.Fatalf("held Increase = %d, %v", n, err)
+		}
+	}
+	if got := count(); got != 1 {
+		t.Fatalf("admit_command ran %d times inside the window", got)
+	}
+
+	time.Sleep(250 * time.Millisecond)
+	if _, err := g.Increase(context.Background(), 1); !errors.Is(err, errAdmissionRefused) || count() != 2 {
+		t.Fatalf("after the window: err=%v runs=%d", err, count())
+	}
+	// The second window is twice the first: still held at 300ms.
+	time.Sleep(300 * time.Millisecond)
+	if _, err := g.Increase(context.Background(), 1); !errors.Is(err, errAdmissionRefused) || count() != 2 {
+		t.Fatalf("window did not grow: err=%v runs=%d", err, count())
+	}
+
+	time.Sleep(200 * time.Millisecond)
+	if err := os.WriteFile(filepath.Join(dir, "ok"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := g.Increase(context.Background(), 1); n != 1 || err != nil {
+		t.Fatalf("after admit: %d, %v", n, err)
+	}
+	if len(f.domains) != 1 {
+		t.Fatalf("domains = %d", len(f.domains))
+	}
+	g.mu.Lock()
+	steps, held := g.holdSteps, g.held
+	g.mu.Unlock()
+	if steps != 0 || held != nil {
+		t.Fatalf("success did not reset: steps=%d held=%v", steps, held)
+	}
+}

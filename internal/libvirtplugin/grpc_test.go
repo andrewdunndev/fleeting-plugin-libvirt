@@ -21,6 +21,7 @@ func TestMain(m *testing.M) {
 			plugin.VersionInfo{Name: "helper"})
 		return
 	}
+	refusalBackoff = 0 // tests that refuse and retry; the back-off tests set their own
 	os.Exit(m.Run())
 }
 
