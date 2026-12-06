@@ -127,7 +127,16 @@ An unknown key fails Init and names the key.
 
 `admit_command` sees `FLEETING_LIBVIRT_NAME`, `FLEETING_LIBVIRT_MEMORY_MIB` and
 `FLEETING_LIBVIRT_VCPU_COUNT`. A refusal stops Increase; the instances already
-started are returned without an error, and fleeting asks again later. After a refusal, a lock timeout or an exhausted pool, Increase answers from that refusal without running anything for 15 seconds, doubling per consecutive refusal up to five minutes; a successful create resets the window.
+started are returned without an error, and fleeting asks again later.
+
+After a refusal, a lock timeout or a pool with no free device, Increase holds
+further creates without running `admit_command`. The hold lasts 15 seconds and
+doubles with each consecutive refusal, up to five minutes. A successful create
+resets it. While held, Increase fails at once with
+`creates held for <d> after a refusal: <cause>`, where `<d>` is what remains
+of the hold and `<cause>` is the refusal that started it: an `admit_command`
+refusal (`admission refused for <name>: ...`), a lock wait that timed out, or
+a pool with no free device.
 
 ### Guest network
 
