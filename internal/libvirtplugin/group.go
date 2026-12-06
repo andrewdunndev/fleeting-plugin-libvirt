@@ -238,8 +238,6 @@ func (g *InstanceGroup) Increase(ctx context.Context, n int) (int, error) {
 			continue
 		}
 		created++
-	}
-	if created > 0 {
 		g.mu.Lock()
 		g.holdSteps, g.holdUntil, g.held = 0, time.Time{}, nil
 		g.mu.Unlock()

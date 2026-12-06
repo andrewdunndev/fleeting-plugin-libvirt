@@ -1674,3 +1674,39 @@ func TestRefusalBackoffHoldsAndGrows(t *testing.T) {
 		t.Fatalf("success did not reset: steps=%d held=%v", steps, held)
 	}
 }
+
+func TestRefusalAfterCreateStillHolds(t *testing.T) {
+	old, oldMax := refusalBackoff, refusalBackoffMax
+	refusalBackoff, refusalBackoffMax = time.Hour, time.Hour
+	t.Cleanup(func() { refusalBackoff, refusalBackoffMax = old, oldMax })
+	dir := t.TempDir()
+	c := baseConfig()
+	// The first run admits, every later one refuses.
+	c.AdmitCommand = `[ ! -f ` + filepath.Join(dir, "ran") + ` ] && touch ` + filepath.Join(dir, "ran")
+	c.LockFile = filepath.Join(dir, "lock")
+	g, _ := newGroup(t, c, false)
+	if n, err := g.Increase(context.Background(), 2); n != 1 || err != nil {
+		t.Fatalf("Increase = %d, %v", n, err)
+	}
+	if _, err := g.Increase(context.Background(), 1); !errors.Is(err, errAdmissionRefused) || !strings.Contains(err.Error(), "held for") {
+		t.Fatalf("refusal after a create was not held: %v", err)
+	}
+}
+
+func TestRefusalBackoffDoublesToCap(t *testing.T) {
+	old, oldMax := refusalBackoff, refusalBackoffMax
+	refusalBackoff, refusalBackoffMax = 15*time.Second, 5*time.Minute
+	t.Cleanup(func() { refusalBackoff, refusalBackoffMax = old, oldMax })
+	g, _ := newGroup(t, baseConfig(), false)
+	var got []time.Duration
+	for range 7 {
+		g.holdRefusals(errAdmissionRefused)
+		got = append(got, time.Until(g.holdUntil).Round(time.Second))
+	}
+	want := []time.Duration{15, 30, 60, 120, 240, 300, 300}
+	for i, w := range want {
+		if got[i] != w*time.Second {
+			t.Fatalf("window %d = %v, want %v", i, got[i], w*time.Second)
+		}
+	}
+}
