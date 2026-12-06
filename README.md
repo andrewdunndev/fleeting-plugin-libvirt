@@ -133,8 +133,10 @@ After a refusal, a lock timeout or a pool with no free device, Increase holds
 further creates without running `admit_command`. The hold lasts 15 seconds and
 doubles with each consecutive refusal, up to five minutes. A successful create
 resets it. While held, Increase fails at once with
-`creates held for 12s after a refusal: admission refused for <name>: ...`,
-where the time is what remains of the hold.
+`creates held for <d> after a refusal: <cause>`, where `<d>` is what remains
+of the hold and `<cause>` is the refusal that started it: an `admit_command`
+refusal (`admission refused for <name>: ...`), a lock wait that timed out, or
+a pool with no free device.
 
 ### Guest network
 
