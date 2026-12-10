@@ -23,7 +23,7 @@ import (
 func baseConfig() Config {
 	return Config{
 		PoolName: "pool", BaseVolumeName: "golden", NamePrefix: "job-", MaxSize: 4,
-		Title: "ci", NetworkName: "runner", ResourcePartition: "/machine/ci",
+		Title: "ci", NetworkName: "runner", ResourcePartition: "/machine/ci", Firmware: "bios",
 	}
 }
 
@@ -802,6 +802,7 @@ func TestConfigValidation(t *testing.T) {
 		{"admit without lock", func(c *Config) { c.AdmitCommand = "true" }, "lock_file"},
 		{"multiline title", func(c *Config) { c.Title = "a\nb" }, "title"},
 		{"relative partition", func(c *Config) { c.ResourcePartition = "machine/ci" }, "resource_partition"},
+		{"firmware unset", func(c *Config) { c.Firmware = "" }, "firmware is required"},
 		{"unknown firmware", func(c *Config) { c.Firmware = "uefi" }, "firmware"},
 		{"secure boot on bios", func(c *Config) { c.SecureBoot = true }, "secure_boot requires"},
 		{"secure boot on explicit bios", func(c *Config) { c.Firmware, c.SecureBoot = "bios", true }, "secure_boot requires"},
@@ -822,7 +823,7 @@ func TestConfigValidation(t *testing.T) {
 }
 
 func TestConfigDefaults(t *testing.T) {
-	c := Config{PoolName: "p", BaseVolumeName: "b", NamePrefix: "job-", MaxSize: 1}
+	c := Config{PoolName: "p", BaseVolumeName: "b", NamePrefix: "job-", MaxSize: 1, Firmware: "bios"}
 	if err := c.normalize(); err != nil {
 		t.Fatal(err)
 	}
@@ -833,7 +834,7 @@ func TestConfigDefaults(t *testing.T) {
 }
 
 func TestUnknownKeyFailsInitNamingIt(t *testing.T) {
-	raw := `{"pool_name":"p","base_volume_name":"b","name_prefix":"job-","max_size":1,"vpcu_count":2}`
+	raw := `{"pool_name":"p","base_volume_name":"b","name_prefix":"job-","max_size":1,"firmware":"bios","vpcu_count":2}`
 	g := &InstanceGroup{connect: func(string) (Client, error) { return newFake(), nil }}
 	if err := json.Unmarshal([]byte(raw), g); err != nil {
 		t.Fatalf("decode error must wait for Init: %v", err)
@@ -842,7 +843,7 @@ func TestUnknownKeyFailsInitNamingIt(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "vpcu_count") {
 		t.Fatalf("err=%v", err)
 	}
-	raw = `{"pool_name":"p","base_volume_name":"b","name_prefix":"job-","max_size":1,"ssh_credential_name":"k"}`
+	raw = `{"pool_name":"p","base_volume_name":"b","name_prefix":"job-","max_size":1,"firmware":"bios","ssh_credential_name":"k"}`
 	g = &InstanceGroup{connect: func(string) (Client, error) { return newFake(), nil }}
 	if err := json.Unmarshal([]byte(raw), g); err != nil {
 		t.Fatal(err)
@@ -851,7 +852,7 @@ func TestUnknownKeyFailsInitNamingIt(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "ssh_credential_name") {
 		t.Fatalf("err=%v", err)
 	}
-	good := `{"pool_name":"p","base_volume_name":"b","name_prefix":"job-","max_size":1,"vcpu_count":2}`
+	good := `{"pool_name":"p","base_volume_name":"b","name_prefix":"job-","max_size":1,"firmware":"bios","vcpu_count":2}`
 	g = &InstanceGroup{connect: func(string) (Client, error) { return newFake(), nil }}
 	if err := json.Unmarshal([]byte(good), g); err != nil {
 		t.Fatal(err)

@@ -57,6 +57,7 @@ cosign verify \
     pool_name = "images"
     base_volume_name = "golden.qcow2"
     name_prefix = "ci-"
+    firmware = "bios"
 
   [runners.autoscaler.connector_config]
     username = "root"
@@ -90,6 +91,7 @@ max_instances = 4
 pool_name = "images"
 base_volume_name = "golden.qcow2"
 name_prefix = "forgehand-"
+firmware = "bios"
 
 [scalesets.autoscaler.connector_config]
 protocol = "ssh"
@@ -109,7 +111,7 @@ An unknown key fails Init and names the key.
 | `base_volume_name` | required | volume that instances clone |
 | `name_prefix` | required | must end in `-`; every domain and volume is named `<prefix><tag>-<id>` |
 | `max_size` | unbounded | upper bound on instances; the scaler's own cap applies either way. With `pci_devices` the reported size is the pool size, lowered by `max_size` when that is smaller |
-| `firmware` | `bios` | `bios` for the legacy BIOS domain, or `efi` for libvirt firmware autoselection on machine `q35` with a qcow2 loader and secure boot off |
+| `firmware` | required | `bios` for the legacy BIOS domain, or `efi` for libvirt firmware autoselection on machine `q35` with a qcow2 loader and secure boot off |
 | `secure_boot` | `false` | requires `firmware = "efi"`; selects secure-boot firmware with `enrolled-keys` off and turns SMM on |
 | `nvram_template` | none | required with `firmware = "efi"`, rejected otherwise; a qcow2 volume in `pool_name`; any other format fails Init. Each instance gets a clone named `<domain>.nvram`, made before the domain is defined and deleted with it |
 | `tpm` | `false` | adds a TPM 2.0 (model `tpm-tis`, swtpm emulator) to each instance; Init fails unless libvirt 8.6.0 or newer reports it, which needs swtpm and swtpm-tools on the host |
