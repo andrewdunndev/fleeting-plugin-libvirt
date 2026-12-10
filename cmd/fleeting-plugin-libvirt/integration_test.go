@@ -26,6 +26,7 @@ func TestProvisioning(t *testing.T) {
 		"pool_name":        envOr("FLEETING_LIBVIRT_POOL", "images"),
 		"name_prefix":      envOr("FLEETING_LIBVIRT_NAME_PREFIX", "itest-"),
 		"network_name":     envOr("FLEETING_LIBVIRT_NETWORK", "default"),
+		"firmware":         "bios",
 	}
 	if uri := os.Getenv("FLEETING_LIBVIRT_URI"); uri != "" {
 		pluginConfig["uri"] = uri

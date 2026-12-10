@@ -80,9 +80,6 @@ func (c *Config) normalize() error {
 	if c.NetworkName == "" {
 		c.NetworkName = defaultNetwork
 	}
-	if c.Firmware == "" {
-		c.Firmware = firmwareBIOS
-	}
 	if c.VCPUCount == 0 {
 		c.VCPUCount = defaultVCPU
 	}
@@ -106,6 +103,8 @@ func (c *Config) normalize() error {
 		return errors.New("plugin_config.max_size must not be negative; leave it unset for no limit")
 	case c.VCPUCount < 0 || c.MemoryMiB < 0 || c.DiskSizeGiB < 0:
 		return errors.New("plugin_config vcpu_count, memory_mib and disk_size_gib must not be negative")
+	case c.Firmware == "":
+		return errors.New("plugin_config.firmware is required: set \"efi\" for a UEFI base volume or \"bios\" for a legacy one; the guest does not boot under the wrong firmware")
 	case c.Firmware != firmwareBIOS && c.Firmware != firmwareEFI:
 		return fmt.Errorf("plugin_config.firmware %q must be \"bios\" or \"efi\"", c.Firmware)
 	case c.SecureBoot && c.Firmware != firmwareEFI:
