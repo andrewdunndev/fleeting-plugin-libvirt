@@ -1,4 +1,16 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["gitlab>dunn.dev/pipeline:renovate-config"]
+  "extends": ["gitlab>dunn.dev/pipeline:renovate-config"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The release job installs fleeting-artifact at a commit. Upstream has no tags, so follow its main branch by full commit SHA.",
+      "managerFilePatterns": ["/^\\.gitlab-ci\\.yml$/"],
+      "matchStrings": ["FLEETING_ARTIFACT: [^@\\s]+@(?<currentDigest>[0-9a-f]{40})"],
+      "currentValueTemplate": "main",
+      "depNameTemplate": "gitlab.com/gitlab-org/fleeting/fleeting-artifact",
+      "packageNameTemplate": "https://gitlab.com/gitlab-org/fleeting/fleeting-artifact.git",
+      "datasourceTemplate": "git-refs"
+    }
+  ]
 }

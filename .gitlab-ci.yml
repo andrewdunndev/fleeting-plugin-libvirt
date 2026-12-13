@@ -87,7 +87,7 @@ release-oci:
     GOFLAGS: ""
     CGO_ENABLED: "0"
     COSIGN_YES: "true"
-    FLEETING_ARTIFACT: gitlab.com/gitlab-org/fleeting/fleeting-artifact/cmd/fleeting-artifact@v0.0.0-20260911011821-1b7c6957ad1d
+    FLEETING_ARTIFACT: gitlab.com/gitlab-org/fleeting/fleeting-artifact/cmd/fleeting-artifact@1b7c6957ad1d0f5d90b3e8f2d416212fd55238b5
   id_tokens:
     SIGSTORE_ID_TOKEN:
       aud: sigstore
