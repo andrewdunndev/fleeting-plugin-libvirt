@@ -12,12 +12,19 @@ import (
 )
 
 type libvirtClient struct {
-	uri  *url.URL
-	dial func(*url.URL) (*libvirt.Libvirt, error)
-	live func(*libvirt.Libvirt) bool
+	uri    *url.URL
+	dial   func(*url.URL) (*libvirt.Libvirt, error)
+	live   func(*libvirt.Libvirt) bool
+	hangup func(*libvirt.Libvirt) error
 
-	mu sync.Mutex
-	l  *libvirt.Libvirt
+	mu  sync.Mutex
+	cur *link
+}
+
+// link is one libvirt connection and the number of operations using it.
+type link struct {
+	l    *libvirt.Libvirt
+	busy int
 }
 
 func dialLibvirt(uri string) (Client, error) {
@@ -29,36 +36,71 @@ func dialLibvirt(uri string) (Client, error) {
 		}
 		return nil, fmt.Errorf("plugin_config.uri is not a valid URL: %w", err)
 	}
-	c := &libvirtClient{uri: u, dial: libvirt.ConnectToURI, live: (*libvirt.Libvirt).IsConnected}
-	if err := c.ensure(); err != nil {
+	c := &libvirtClient{uri: u, dial: libvirt.ConnectToURI, live: (*libvirt.Libvirt).IsConnected, hangup: (*libvirt.Libvirt).Disconnect}
+	_, done, err := c.conn(context.Background())
+	if err != nil {
 		return nil, err
 	}
+	done(&err)
 	return c, nil
 }
 
-// ensure redials when libvirtd has dropped the connection, so a daemon
-// restart does not outlive the plugin.
-func (c *libvirtClient) ensure() error {
+// conn hands an operation the connection for all of its calls, redialing
+// when libvirtd has dropped the current one, so a daemon restart does not
+// outlive the plugin. The operation passes its error to done; the dial runs
+// under the lock so that concurrent operations share one redial.
+func (c *libvirtClient) conn(ctx context.Context) (*libvirt.Libvirt, func(*error), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.l != nil && c.live(c.l) {
+	if c.cur == nil || !c.live(c.cur.l) {
+		l, err := c.dial(c.uri)
+		if err != nil {
+			return nil, nil, fmt.Errorf("connecting to %s: %s; check the socket path and that the user may use it", c.uri.Redacted(), scrub(err.Error(), c.uri))
+		}
+		c.cur = &link{l: l}
+	}
+	k := c.cur
+	k.busy++
+	return k.l, func(err *error) { c.release(k, *err) }, nil
+}
+
+// release ends an operation on k. A closed error retires k, since libvirtd
+// can keep the socket open while failing every call as closed, as when it
+// lost the daemon behind it. The last operation to leave a retired
+// connection hangs it up, so a call still in flight on it is not cut off.
+func (c *libvirtClient) release(k *link, err error) {
+	c.mu.Lock()
+	k.busy--
+	if c.cur == k && closedErr(err) {
+		c.cur = nil
+	}
+	idle := c.cur != k && k.busy == 0
+	c.mu.Unlock()
+	if idle {
+		_ = c.hangup(k.l)
+	}
+}
+
+func closedErr(err error) bool {
+	var e libvirt.Error
+	return errors.Is(err, libvirt.ErrInterrupted) ||
+		errors.As(err, &e) && strings.Contains(e.Message, "client socket is closed")
+}
+
+func (c *libvirtClient) Close() error {
+	c.mu.Lock()
+	k := c.cur
+	c.cur = nil
+	idle := k != nil && k.busy == 0
+	c.mu.Unlock()
+	if !idle {
 		return nil
 	}
-	l, err := c.dial(c.uri)
-	if err != nil {
-		return fmt.Errorf("connecting to %s: %s; check the socket path and that the user may use it", c.uri.Redacted(), scrub(err.Error(), c.uri))
-	}
-	c.l = l
-	return nil
+	return c.hangup(k.l)
 }
-
-func (c *libvirtClient) cur() *libvirt.Libvirt {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.l
-}
-
-func (c *libvirtClient) Close() error { return c.cur().Disconnect() }
 
 func hasCode(err error, codes ...libvirt.ErrorNumber) bool {
 	var e libvirt.Error
@@ -73,41 +115,40 @@ func hasCode(err error, codes ...libvirt.ErrorNumber) bool {
 	return false
 }
 
-func (c *libvirtClient) pool(ctx context.Context, name string) (libvirt.StoragePool, error) {
-	if err := ctx.Err(); err != nil {
-		return libvirt.StoragePool{}, err
-	}
-	if err := c.ensure(); err != nil {
-		return libvirt.StoragePool{}, err
-	}
-	p, err := c.cur().StoragePoolLookupByName(name)
+func lookupPool(l *libvirt.Libvirt, name string) (libvirt.StoragePool, error) {
+	p, err := l.StoragePoolLookupByName(name)
 	if hasCode(err, libvirt.ErrNoStoragePool) {
 		return p, fmt.Errorf("storage pool %q does not exist; check plugin_config.pool_name", name)
 	}
 	return p, err
 }
 
-func (c *libvirtClient) BaseVolume(ctx context.Context, pool, name string) (Base, error) {
-	p, err := c.pool(ctx, pool)
+func (c *libvirtClient) BaseVolume(ctx context.Context, pool, name string) (_ Base, err error) {
+	l, done, err := c.conn(ctx)
 	if err != nil {
 		return Base{}, err
 	}
-	v, err := c.cur().StorageVolLookupByName(p, name)
+	defer done(&err)
+	p, err := lookupPool(l, pool)
+	if err != nil {
+		return Base{}, err
+	}
+	v, err := l.StorageVolLookupByName(p, name)
 	if hasCode(err, libvirt.ErrNoStorageVol) {
 		return Base{}, fmt.Errorf("volume %q in pool %q: %w", name, pool, ErrNotFound)
 	}
 	if err != nil {
 		return Base{}, err
 	}
-	_, capacity, _, err := c.cur().StorageVolGetInfo(v)
+	_, capacity, _, err := l.StorageVolGetInfo(v)
 	if err != nil {
 		return Base{}, err
 	}
-	path, err := c.cur().StorageVolGetPath(v)
+	path, err := l.StorageVolGetPath(v)
 	if err != nil {
 		return Base{}, err
 	}
-	desc, err := c.cur().StorageVolGetXMLDesc(v, 0)
+	desc, err := l.StorageVolGetXMLDesc(v, 0)
 	if err != nil {
 		return Base{}, err
 	}
@@ -118,48 +159,63 @@ func (c *libvirtClient) BaseVolume(ctx context.Context, pool, name string) (Base
 	return Base{Path: path, Format: format, CapacityBytes: capacity}, nil
 }
 
-func (c *libvirtClient) CreateVolume(ctx context.Context, pool, _, xml string) (string, error) {
-	p, err := c.pool(ctx, pool)
+func (c *libvirtClient) CreateVolume(ctx context.Context, pool, _, xml string) (_ string, err error) {
+	l, done, err := c.conn(ctx)
 	if err != nil {
 		return "", err
 	}
-	v, err := c.cur().StorageVolCreateXML(p, xml, 0)
+	defer done(&err)
+	p, err := lookupPool(l, pool)
 	if err != nil {
 		return "", err
 	}
-	path, err := c.cur().StorageVolGetPath(v)
+	v, err := l.StorageVolCreateXML(p, xml, 0)
 	if err != nil {
-		_ = c.cur().StorageVolDelete(v, libvirt.StorageVolDeleteNormal)
+		return "", err
+	}
+	path, err := l.StorageVolGetPath(v)
+	if err != nil {
+		_ = l.StorageVolDelete(v, libvirt.StorageVolDeleteNormal)
 		return "", err
 	}
 	return path, nil
 }
 
-func (c *libvirtClient) DeleteVolume(ctx context.Context, pool, name string) error {
-	p, err := c.pool(ctx, pool)
+func (c *libvirtClient) DeleteVolume(ctx context.Context, pool, name string) (err error) {
+	l, done, err := c.conn(ctx)
 	if err != nil {
 		return err
 	}
-	v, err := c.cur().StorageVolLookupByName(p, name)
+	defer done(&err)
+	p, err := lookupPool(l, pool)
+	if err != nil {
+		return err
+	}
+	v, err := l.StorageVolLookupByName(p, name)
 	if hasCode(err, libvirt.ErrNoStorageVol) {
 		return fmt.Errorf("volume %q: %w", name, ErrNotFound)
 	}
 	if err != nil {
 		return err
 	}
-	err = c.cur().StorageVolDelete(v, libvirt.StorageVolDeleteNormal)
+	err = l.StorageVolDelete(v, libvirt.StorageVolDeleteNormal)
 	if hasCode(err, libvirt.ErrNoStorageVol) {
 		return fmt.Errorf("volume %q: %w", name, ErrNotFound)
 	}
 	return err
 }
 
-func (c *libvirtClient) ListVolumes(ctx context.Context, pool string) ([]string, error) {
-	p, err := c.pool(ctx, pool)
+func (c *libvirtClient) ListVolumes(ctx context.Context, pool string) (_ []string, err error) {
+	l, done, err := c.conn(ctx)
 	if err != nil {
 		return nil, err
 	}
-	vols, _, err := c.cur().StoragePoolListAllVolumes(p, 1, 0)
+	defer done(&err)
+	p, err := lookupPool(l, pool)
+	if err != nil {
+		return nil, err
+	}
+	vols, _, err := l.StoragePoolListAllVolumes(p, 1, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -170,51 +226,48 @@ func (c *libvirtClient) ListVolumes(ctx context.Context, pool string) ([]string,
 	return names, nil
 }
 
-func (c *libvirtClient) CreateDomain(ctx context.Context, xml string) error {
-	if err := ctx.Err(); err != nil {
+func (c *libvirtClient) CreateDomain(ctx context.Context, xml string) (err error) {
+	l, done, err := c.conn(ctx)
+	if err != nil {
 		return err
 	}
-	if err := c.ensure(); err != nil {
-		return err
-	}
-	_, err := c.cur().DomainCreateXML(xml, libvirt.DomainNone)
+	defer done(&err)
+	_, err = l.DomainCreateXML(xml, libvirt.DomainNone)
 	return err
 }
 
-func (c *libvirtClient) lookup(ctx context.Context, name string) (libvirt.Domain, error) {
-	if err := ctx.Err(); err != nil {
-		return libvirt.Domain{}, err
-	}
-	if err := c.ensure(); err != nil {
-		return libvirt.Domain{}, err
-	}
-	d, err := c.cur().DomainLookupByName(name)
+func lookupDomain(l *libvirt.Libvirt, name string) (libvirt.Domain, error) {
+	d, err := l.DomainLookupByName(name)
 	if hasCode(err, libvirt.ErrNoDomain) {
 		return d, fmt.Errorf("domain %q: %w", name, ErrNotFound)
 	}
 	return d, err
 }
 
-func (c *libvirtClient) DestroyDomain(ctx context.Context, name string) error {
-	d, err := c.lookup(ctx, name)
+func (c *libvirtClient) DestroyDomain(ctx context.Context, name string) (err error) {
+	l, done, err := c.conn(ctx)
 	if err != nil {
 		return err
 	}
-	err = c.cur().DomainDestroy(d)
+	defer done(&err)
+	d, err := lookupDomain(l, name)
+	if err != nil {
+		return err
+	}
+	err = l.DomainDestroy(d)
 	if hasCode(err, libvirt.ErrNoDomain, libvirt.ErrOperationInvalid) {
 		return fmt.Errorf("domain %q: %w", name, ErrNotFound)
 	}
 	return err
 }
 
-func (c *libvirtClient) ListDomains(ctx context.Context, namePrefix string) ([]DomainInfo, error) {
-	if err := ctx.Err(); err != nil {
+func (c *libvirtClient) ListDomains(ctx context.Context, namePrefix string) (_ []DomainInfo, err error) {
+	l, done, err := c.conn(ctx)
+	if err != nil {
 		return nil, err
 	}
-	if err := c.ensure(); err != nil {
-		return nil, err
-	}
-	doms, _, err := c.cur().ConnectListAllDomains(1, 0)
+	defer done(&err)
+	doms, _, err := l.ConnectListAllDomains(1, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -223,7 +276,7 @@ func (c *libvirtClient) ListDomains(ctx context.Context, namePrefix string) ([]D
 		if !strings.HasPrefix(d.Name, namePrefix) {
 			continue
 		}
-		desc, err := c.cur().DomainGetXMLDesc(d, 0)
+		desc, err := l.DomainGetXMLDesc(d, 0)
 		if hasCode(err, libvirt.ErrNoDomain) {
 			continue
 		}
@@ -240,12 +293,17 @@ func (c *libvirtClient) ListDomains(ctx context.Context, namePrefix string) ([]D
 	return out, nil
 }
 
-func (c *libvirtClient) DomainRunning(ctx context.Context, name string) (bool, error) {
-	d, err := c.lookup(ctx, name)
+func (c *libvirtClient) DomainRunning(ctx context.Context, name string) (_ bool, err error) {
+	l, done, err := c.conn(ctx)
 	if err != nil {
 		return false, err
 	}
-	state, _, err := c.cur().DomainGetState(d, 0)
+	defer done(&err)
+	d, err := lookupDomain(l, name)
+	if err != nil {
+		return false, err
+	}
+	state, _, err := l.DomainGetState(d, 0)
 	if hasCode(err, libvirt.ErrNoDomain) {
 		return false, fmt.Errorf("domain %q: %w", name, ErrNotFound)
 	}
@@ -260,12 +318,17 @@ func (c *libvirtClient) LeaseAddresses(ctx context.Context, name string) ([]stri
 	return c.addresses(ctx, name, libvirt.DomainInterfaceAddressesSrcLease)
 }
 
-func (c *libvirtClient) addresses(ctx context.Context, name string, src libvirt.DomainInterfaceAddressesSource) ([]string, error) {
-	d, err := c.lookup(ctx, name)
+func (c *libvirtClient) addresses(ctx context.Context, name string, src libvirt.DomainInterfaceAddressesSource) (_ []string, err error) {
+	l, done, err := c.conn(ctx)
 	if err != nil {
 		return nil, err
 	}
-	desc, err := c.cur().DomainGetXMLDesc(d, 0)
+	defer done(&err)
+	d, err := lookupDomain(l, name)
+	if err != nil {
+		return nil, err
+	}
+	desc, err := l.DomainGetXMLDesc(d, 0)
 	if hasCode(err, libvirt.ErrNoDomain) {
 		return nil, fmt.Errorf("domain %q: %w", name, ErrNotFound)
 	}
@@ -276,7 +339,7 @@ func (c *libvirtClient) addresses(ctx context.Context, name string, src libvirt.
 	if err != nil {
 		return nil, err
 	}
-	ifaces, err := c.cur().DomainInterfaceAddresses(d, uint32(src), 0)
+	ifaces, err := l.DomainInterfaceAddresses(d, uint32(src), 0)
 	if hasCode(err, libvirt.ErrNoDomain) {
 		return nil, fmt.Errorf("domain %q: %w", name, ErrNotFound)
 	}
@@ -310,82 +373,83 @@ func scrub(s string, u *url.URL) string {
 	return s
 }
 
-func (c *libvirtClient) LibVersion(ctx context.Context) (uint64, error) {
-	if err := ctx.Err(); err != nil {
+func (c *libvirtClient) LibVersion(ctx context.Context) (_ uint64, err error) {
+	l, done, err := c.conn(ctx)
+	if err != nil {
 		return 0, err
 	}
-	if err := c.ensure(); err != nil {
-		return 0, err
-	}
-	return c.cur().ConnectGetLibVersion()
+	defer done(&err)
+	return l.ConnectGetLibVersion()
 }
 
-func (c *libvirtClient) CloneVolume(ctx context.Context, pool, src, _, xml string) (string, error) {
-	p, err := c.pool(ctx, pool)
+func (c *libvirtClient) CloneVolume(ctx context.Context, pool, src, _, xml string) (_ string, err error) {
+	l, done, err := c.conn(ctx)
 	if err != nil {
 		return "", err
 	}
-	from, err := c.cur().StorageVolLookupByName(p, src)
+	defer done(&err)
+	p, err := lookupPool(l, pool)
+	if err != nil {
+		return "", err
+	}
+	from, err := l.StorageVolLookupByName(p, src)
 	if hasCode(err, libvirt.ErrNoStorageVol) {
 		return "", fmt.Errorf("volume %q in pool %q: %w", src, pool, ErrNotFound)
 	}
 	if err != nil {
 		return "", err
 	}
-	v, err := c.cur().StorageVolCreateXMLFrom(p, xml, from, 0)
+	v, err := l.StorageVolCreateXMLFrom(p, xml, from, 0)
 	if err != nil {
 		return "", err
 	}
-	path, err := c.cur().StorageVolGetPath(v)
+	path, err := l.StorageVolGetPath(v)
 	if err != nil {
-		_ = c.cur().StorageVolDelete(v, libvirt.StorageVolDeleteNormal)
+		_ = l.StorageVolDelete(v, libvirt.StorageVolDeleteNormal)
 		return "", err
 	}
 	return path, nil
 }
 
-func (c *libvirtClient) DomainCaps(ctx context.Context, machine string) (DomainCaps, error) {
-	if err := ctx.Err(); err != nil {
+func (c *libvirtClient) DomainCaps(ctx context.Context, machine string) (_ DomainCaps, err error) {
+	l, done, err := c.conn(ctx)
+	if err != nil {
 		return DomainCaps{}, err
 	}
-	if err := c.ensure(); err != nil {
-		return DomainCaps{}, err
-	}
+	defer done(&err)
 	var m libvirt.OptString
 	if machine != "" {
 		m = libvirt.OptString{machine}
 	}
-	s, err := c.cur().ConnectGetDomainCapabilities(nil, nil, m, libvirt.OptString{"kvm"}, 0)
+	s, err := l.ConnectGetDomainCapabilities(nil, nil, m, libvirt.OptString{"kvm"}, 0)
 	if err != nil {
 		return DomainCaps{}, err
 	}
 	return parseDomainCaps(s)
 }
 
-func (c *libvirtClient) NodeDeviceXML(ctx context.Context, name string) (string, error) {
-	if err := ctx.Err(); err != nil {
+func (c *libvirtClient) NodeDeviceXML(ctx context.Context, name string) (_ string, err error) {
+	l, done, err := c.conn(ctx)
+	if err != nil {
 		return "", err
 	}
-	if err := c.ensure(); err != nil {
-		return "", err
-	}
-	return c.cur().NodeDeviceGetXMLDesc(name, 0)
+	defer done(&err)
+	return l.NodeDeviceGetXMLDesc(name, 0)
 }
 
-func (c *libvirtClient) ActiveDomainsXML(ctx context.Context) ([]string, error) {
-	if err := ctx.Err(); err != nil {
+func (c *libvirtClient) ActiveDomainsXML(ctx context.Context) (_ []string, err error) {
+	l, done, err := c.conn(ctx)
+	if err != nil {
 		return nil, err
 	}
-	if err := c.ensure(); err != nil {
-		return nil, err
-	}
-	doms, _, err := c.cur().ConnectListAllDomains(1, libvirt.ConnectListDomainsActive)
+	defer done(&err)
+	doms, _, err := l.ConnectListAllDomains(1, libvirt.ConnectListDomainsActive)
 	if err != nil {
 		return nil, err
 	}
 	var out []string
 	for _, d := range doms {
-		desc, err := c.cur().DomainGetXMLDesc(d, 0)
+		desc, err := l.DomainGetXMLDesc(d, 0)
 		if hasCode(err, libvirt.ErrNoDomain) {
 			continue
 		}
@@ -397,14 +461,13 @@ func (c *libvirtClient) ActiveDomainsXML(ctx context.Context) ([]string, error) 
 	return out, nil
 }
 
-func (c *libvirtClient) NWFilterExists(ctx context.Context, name string) error {
-	if err := ctx.Err(); err != nil {
+func (c *libvirtClient) NWFilterExists(ctx context.Context, name string) (err error) {
+	l, done, err := c.conn(ctx)
+	if err != nil {
 		return err
 	}
-	if err := c.ensure(); err != nil {
-		return err
-	}
-	_, err := c.cur().NwfilterLookupByName(name)
+	defer done(&err)
+	_, err = l.NwfilterLookupByName(name)
 	if hasCode(err, libvirt.ErrNoNwfilter) {
 		return ErrNotFound
 	}

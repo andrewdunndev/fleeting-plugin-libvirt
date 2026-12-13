@@ -222,7 +222,9 @@ The secure-boot firmware descriptors require SMM, so `secure_boot` turns it on, 
   port (`protocol_port`) to accept connections. Heartbeat needs a running domain
   and an open SSH port.
 - **Connection.** The libvirt connection is redialed on the next call after
-  libvirtd drops it.
+  libvirtd drops it, or after a call fails with `client socket is closed`,
+  which libvirtd reports while the socket stays open when it has lost the
+  daemon behind it. The failed call is not retried.
 - **Removal.** Decrease destroys the domain and deletes the volume, and treats
   missing ones as done.
 
