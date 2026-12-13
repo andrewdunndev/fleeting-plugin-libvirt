@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/digitalocean/go-libvirt"
+	"github.com/hashicorp/go-hclog"
 )
 
 type libvirtClient struct {
@@ -16,9 +17,13 @@ type libvirtClient struct {
 	dial   func(*url.URL) (*libvirt.Libvirt, error)
 	live   func(*libvirt.Libvirt) bool
 	hangup func(*libvirt.Libvirt) error
+	log    hclog.Logger
 
 	mu  sync.Mutex
 	cur *link
+	// down is set from a lost connection until a call succeeds again, so
+	// that an outage logs one warning.
+	down bool
 }
 
 // link is one libvirt connection and the number of operations using it.
@@ -55,7 +60,10 @@ func (c *libvirtClient) conn(ctx context.Context) (*libvirt.Libvirt, func(*error
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.cur == nil || !c.live(c.cur.l) {
+	if c.cur != nil && !c.live(c.cur.l) {
+		c.retire(errors.New("libvirtd closed the connection"))
+	}
+	if c.cur == nil {
 		l, err := c.dial(c.uri)
 		if err != nil {
 			return nil, nil, fmt.Errorf("connecting to %s: %s; check the socket path and that the user may use it", c.uri.Redacted(), scrub(err.Error(), c.uri))
@@ -75,13 +83,24 @@ func (c *libvirtClient) release(k *link, err error) {
 	c.mu.Lock()
 	k.busy--
 	if c.cur == k && closedErr(err) {
-		c.cur = nil
+		c.retire(err)
+	}
+	if c.cur == k && err == nil {
+		c.down = false
 	}
 	idle := c.cur != k && k.busy == 0
 	c.mu.Unlock()
 	if idle {
 		_ = c.hangup(k.l)
 	}
+}
+
+// retire drops the current connection, logging the first loss of an outage.
+func (c *libvirtClient) retire(why error) {
+	if !c.down && c.log != nil {
+		c.log.Warn("libvirt connection lost, redialing", "err", why)
+	}
+	c.cur, c.down = nil, true
 }
 
 func closedErr(err error) bool {

@@ -9,9 +9,11 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/digitalocean/go-libvirt"
+	"github.com/hashicorp/go-hclog"
 )
 
 // fakeLinks stands in for libvirt: each dial returns a new connection, and
@@ -103,6 +105,33 @@ func TestClosedErrorRedialsAndHangsUpOnce(t *testing.T) {
 	f.use(t, c, libvirt.Error{Message: "domain not found"})
 	if f.dials != 2 {
 		t.Fatalf("dials=%d after an ordinary error, want 2", f.dials)
+	}
+}
+
+// warnings counts the warnings logged to it.
+type warnings struct {
+	hclog.Logger
+	n atomic.Int32
+}
+
+func (w *warnings) Warn(string, ...any) { w.n.Add(1) }
+
+func TestOutageLogsOneWarning(t *testing.T) {
+	c, f := newFakeClient()
+	w := &warnings{Logger: hclog.NewNullLogger()}
+	c.log = w
+	f.use(t, c, errClosed)
+	f.use(t, c, errClosed)
+	f.alive = false
+	f.use(t, c, errClosed)
+	if w.n.Load() != 1 {
+		t.Fatalf("warnings=%d over one outage, want 1", w.n.Load())
+	}
+	f.alive = true
+	f.use(t, c, nil)
+	f.use(t, c, errClosed)
+	if w.n.Load() != 2 {
+		t.Fatalf("warnings=%d over two outages, want 2", w.n.Load())
 	}
 }
 

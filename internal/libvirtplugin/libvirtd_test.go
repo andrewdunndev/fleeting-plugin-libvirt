@@ -15,12 +15,13 @@ import (
 	"time"
 
 	"github.com/digitalocean/go-libvirt"
+	"github.com/hashicorp/go-hclog"
 )
 
 // TestRedialAcrossLibvirtdRestart runs a private libvirtd and kills it twice
 // under concurrent calls through its test driver. Every caller must recover
-// once the daemon is back, through one redial per outage, and Close must
-// leave no connection goroutines behind. It skips unless
+// once the daemon is back, with one redial and one warning per outage, and
+// Close must leave no connection goroutines behind. It skips unless
 // FLEETING_LIBVIRT_LIBVIRTD names a libvirtd binary.
 func TestRedialAcrossLibvirtdRestart(t *testing.T) {
 	bin := os.Getenv("FLEETING_LIBVIRT_LIBVIRTD")
@@ -75,6 +76,8 @@ func TestRedialAcrossLibvirtdRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := cl.(*libvirtClient)
+	w := &warnings{Logger: hclog.NewNullLogger()}
+	c.log = w
 	var dials atomic.Int32
 	dials.Store(1)
 	dial := c.dial
@@ -142,6 +145,9 @@ func TestRedialAcrossLibvirtdRestart(t *testing.T) {
 
 	if got := dials.Load(); got != 1+outages {
 		t.Errorf("connected %d times over %d outages, want %d", got, outages, 1+outages)
+	}
+	if got := w.n.Load(); got != outages {
+		t.Errorf("logged %d warnings over %d outages, want %d", got, outages, outages)
 	}
 	if err := c.Close(); err != nil {
 		t.Errorf("close: %v", err)
