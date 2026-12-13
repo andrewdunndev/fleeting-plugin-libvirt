@@ -12,5 +12,13 @@
       "packageNameTemplate": "https://gitlab.com/gitlab-org/fleeting/fleeting-artifact.git",
       "datasourceTemplate": "git-refs"
     }
+  ],
+  "packageRules": [
+    {
+      "description": "The fleeting-artifact pin never automerges, because the release job runs only on tags and a green MR pipeline does not install the new commit. It turns off the shared preset's digest automerge for this one dependency.",
+      "matchManagers": ["custom.regex"],
+      "matchDepNames": ["gitlab.com/gitlab-org/fleeting/fleeting-artifact"],
+      "automerge": false
+    }
   ]
 }
