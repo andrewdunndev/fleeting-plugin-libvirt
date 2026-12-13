@@ -91,6 +91,9 @@ func (g *InstanceGroup) Init(ctx context.Context, log hclog.Logger, settings pro
 	if err != nil {
 		return provider.ProviderInfo{}, err
 	}
+	if lc, ok := client.(*libvirtClient); ok {
+		lc.log = log
+	}
 	if _, err := client.BaseVolume(ctx, g.PoolName, g.BaseVolumeName); err != nil {
 		_ = client.Close()
 		return provider.ProviderInfo{}, fmt.Errorf("base volume %q in pool %q: %w; check plugin_config.pool_name and base_volume_name, and refresh the pool if the volume is new", g.BaseVolumeName, g.PoolName, err)

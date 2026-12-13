@@ -76,6 +76,15 @@ test:
     - go vet ./...
     - go test -race -timeout 2m ./...
 
+# Puts a private libvirtd in front of a second one serving its test driver,
+# kills each under concurrent calls and checks that the client redials.
+libvirtd:
+  extends: test
+  script:
+    - apt-get update -qq
+    - apt-get install -qqy --no-install-recommends libvirt-daemon
+    - FLEETING_LIBVIRT_LIBVIRTD=/usr/sbin/libvirtd go test -race -count=1 -timeout 5m -run TestRedialAcrossLibvirtdRestart -v ./internal/libvirtplugin
+
 # Pushes the plugin as a fleeting-artifact OCI image to this project's
 # container registry, which must be enabled.
 release-oci:
