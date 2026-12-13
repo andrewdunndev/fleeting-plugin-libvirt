@@ -76,8 +76,8 @@ test:
     - go vet ./...
     - go test -race -timeout 2m ./...
 
-# Kills a private libvirtd, serving its test driver, under concurrent calls
-# and checks that the client redials.
+# Puts a private libvirtd in front of a second one serving its test driver,
+# kills each under concurrent calls and checks that the client redials.
 libvirtd:
   extends: test
   script:

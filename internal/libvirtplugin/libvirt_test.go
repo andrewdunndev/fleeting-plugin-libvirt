@@ -221,7 +221,7 @@ func TestURIPasswordNeverReachesErrors(t *testing.T) {
 		live: func(*libvirt.Libvirt) bool { return false },
 	}
 	if _, _, err := c.conn(context.Background()); err == nil || strings.Contains(err.Error(), pw) {
-		t.Errorf("ensure error = %v, want one without the password", err)
+		t.Errorf("conn error = %v, want one without the password", err)
 	}
 	if _, err := dialLibvirt("qemu+tcp://admin:" + pw + "@ho st:%zz/system"); err == nil || strings.Contains(err.Error(), pw) {
 		t.Errorf("dialLibvirt error = %v, want one without the password", err)

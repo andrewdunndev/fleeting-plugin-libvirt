@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -18,16 +19,14 @@ import (
 	"github.com/hashicorp/go-hclog"
 )
 
-// TestRedialAcrossLibvirtdRestart runs a private libvirtd and kills it twice
-// under concurrent calls through its test driver. Every caller must recover
-// once the daemon is back, with one redial and one warning per outage, and
-// Close must leave no connection goroutines behind. It skips unless
-// FLEETING_LIBVIRT_LIBVIRTD names a libvirtd binary.
-func TestRedialAcrossLibvirtdRestart(t *testing.T) {
-	bin := os.Getenv("FLEETING_LIBVIRT_LIBVIRTD")
-	if bin == "" {
-		t.Skip("FLEETING_LIBVIRT_LIBVIRTD is not set")
-	}
+// testDaemon is a private libvirtd listening in its own directory.
+type testDaemon struct {
+	sock        string
+	kill, start func()
+}
+
+func startLibvirtd(t *testing.T, bin string) testDaemon {
+	t.Helper()
 	dir := t.TempDir()
 	conf := filepath.Join(dir, "libvirtd.conf")
 	if err := os.WriteFile(conf, fmt.Appendf(nil, "unix_sock_dir = %q\nauth_unix_rw = \"none\"\n", dir), 0o600); err != nil {
@@ -69,9 +68,27 @@ func TestRedialAcrossLibvirtdRestart(t *testing.T) {
 	}
 	start()
 	t.Cleanup(kill)
+	return testDaemon{sock: sock, kill: kill, start: start}
+}
+
+// TestRedialAcrossLibvirtdRestart runs two private libvirtds, the first
+// proxying to the test driver of the second, and kills each under concurrent
+// calls. Killing the second leaves the client's socket open while its calls
+// fail as closed; killing the first drops the socket. Every caller must recover
+// once the daemon is back, with one redial and one warning per outage, and
+// Close must leave no connection goroutines behind. It skips unless
+// FLEETING_LIBVIRT_LIBVIRTD names a libvirtd binary.
+func TestRedialAcrossLibvirtdRestart(t *testing.T) {
+	bin := os.Getenv("FLEETING_LIBVIRT_LIBVIRTD")
+	if bin == "" {
+		t.Skip("FLEETING_LIBVIRT_LIBVIRTD is not set")
+	}
+	proxy := startLibvirtd(t, bin)
+	backend := startLibvirtd(t, bin)
 
 	base := runtime.NumGoroutine()
-	cl, err := dialLibvirt("test:///default?socket=" + url.QueryEscape(sock))
+	cl, err := dialLibvirt("test:///default?socket=" + url.QueryEscape(proxy.sock) +
+		"&name=" + url.QueryEscape("test+unix:///default?socket="+backend.sock))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +107,7 @@ func TestRedialAcrossLibvirtdRestart(t *testing.T) {
 	}
 
 	ctx, stop := context.WithCancel(context.Background())
-	const workers = 8
+	const workers, outages = 8, 2
 	var ok [workers]atomic.Int64
 	var seen sync.Map
 	var wg sync.WaitGroup
@@ -117,11 +134,11 @@ func TestRedialAcrossLibvirtdRestart(t *testing.T) {
 		})
 	}
 
-	const outages = 2
-	for range outages {
-		kill()
+	restart := func(d testDaemon) {
+		t.Helper()
+		d.kill()
 		time.Sleep(500 * time.Millisecond)
-		start()
+		d.start()
 		back := time.Now().UnixNano()
 		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 			n := 0
@@ -131,7 +148,7 @@ func TestRedialAcrossLibvirtdRestart(t *testing.T) {
 				}
 			}
 			if n == workers {
-				break
+				return
 			}
 			if time.Now().After(deadline) {
 				stop()
@@ -140,6 +157,22 @@ func TestRedialAcrossLibvirtdRestart(t *testing.T) {
 			}
 		}
 	}
+
+	// Hold the connection from before the first outage: losing the backend
+	// must leave it open yet failing as closed, which a liveness check cannot
+	// see.
+	old, done, err := c.conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restart(backend)
+	_, _, err = old.ConnectListAllDomains(1, 0)
+	if !old.IsConnected() || err == nil || !strings.Contains(err.Error(), "client socket is closed") {
+		t.Errorf("connection from before the backend restart: connected=%t err=%v, want it open and failing as closed", old.IsConnected(), err)
+	}
+	var none error
+	done(&none)
+	restart(proxy)
 	stop()
 	wg.Wait()
 
