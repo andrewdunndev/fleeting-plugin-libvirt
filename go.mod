@@ -1,6 +1,6 @@
 module gitlab.com/dunn.dev/fleeting-plugin-libvirt
 
-go 1.27.3
+go 1.27.5
 
 require (
 	github.com/digitalocean/go-libvirt v0.0.0-20261013170128-efbbdf578ac8
