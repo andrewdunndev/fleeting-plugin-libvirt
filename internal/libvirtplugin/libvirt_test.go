@@ -106,6 +106,26 @@ func TestClosedErrorRedialsAndHangsUpOnce(t *testing.T) {
 	if f.dials != 2 {
 		t.Fatalf("dials=%d after an ordinary error, want 2", f.dials)
 	}
+	f.use(t, c, libvirt.ErrInterrupted)
+	if f.use(t, c, nil) == b || f.dials != 3 {
+		t.Fatalf("dials=%d after an interrupted call, want 3", f.dials)
+	}
+}
+
+func TestCloseLeavesACallInFlightItsConnection(t *testing.T) {
+	c, f := newFakeClient()
+	l, done, err := c.conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Close(); err != nil || f.hungUp[l] != 0 {
+		t.Fatalf("close: err=%v hangups=%d with a call in flight, want none", err, f.hungUp[l])
+	}
+	var none error
+	done(&none)
+	if f.hungUp[l] != 1 {
+		t.Fatalf("hangups=%d after the last call left, want 1", f.hungUp[l])
+	}
 }
 
 // warnings counts the warnings logged to it.
