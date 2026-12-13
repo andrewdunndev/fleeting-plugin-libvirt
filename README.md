@@ -21,7 +21,7 @@ Pull a release from this project's container registry with
 or build `./cmd/fleeting-plugin-libvirt` and put the binary on `PATH`.
 
 ```
-fleeting-artifact install registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.1
+fleeting-artifact install registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.2
 ```
 
 Set `FLEETING_PLUGIN_PATH` to the same directory when you install and when you run, or set `plugin` to a binary path.
@@ -42,14 +42,14 @@ Set `FLEETING_PLUGIN_PATH` to the same directory when you install and when you r
 cosign verify \
   --certificate-identity-regexp '^https://gitlab\.com/dunn\.dev/fleeting-plugin-libvirt//\.gitlab-ci\.yml@refs/tags/.+$' \
   --certificate-oidc-issuer https://gitlab.com \
-  registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.1
+  registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.2
 ```
 
 ## Use with GitLab Runner
 
 ```toml
 [runners.autoscaler]
-  plugin = "registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.1"
+  plugin = "registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.2"
   capacity_per_instance = 1
   max_use_count = 1
 
@@ -84,7 +84,7 @@ private_key_path = "/run/credentials/forgehand.service/app.pem"
 dir = "/opt/actions-runner"
 
 [scalesets.autoscaler]
-plugin = "registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.1"
+plugin = "registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.2"
 max_instances = 4
 
 [scalesets.autoscaler.plugin_config]
