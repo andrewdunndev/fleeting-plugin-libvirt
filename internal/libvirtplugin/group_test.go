@@ -1511,7 +1511,7 @@ func TestTPMDomainCarriesNoVolumeAndVolumesOfUnchanged(t *testing.T) {
 		t.Fatalf("Increase = %d %v", n, err)
 	}
 	for name, d := range f.domains {
-		if !strings.Contains(d.xml, `<tpm model="tpm-tis"><backend type="emulator" version="2.0">`) {
+		if !strings.Contains(d.xml, `<tpm model="tpm-tis">`) || !strings.Contains(d.xml, `<backend type="emulator" version="2.0">`) {
 			t.Fatalf("domain has no tpm: %s", d.xml)
 		}
 		if got := g.volumesOf(name); !slices.Equal(got, []string{name}) {

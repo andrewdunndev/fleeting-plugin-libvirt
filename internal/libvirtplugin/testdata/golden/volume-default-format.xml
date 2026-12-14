@@ -1,0 +1,1 @@
+<volume><name>x</name><capacity unit="bytes">1</capacity><target><format type="qcow2"></format></target><backingStore><path>/p/b</path><format type="qcow2"></format></backingStore></volume>
