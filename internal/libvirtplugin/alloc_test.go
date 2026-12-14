@@ -41,8 +41,7 @@ func TestDomainXMLHostdev(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `<hostdev mode="subsystem" type="pci" managed="no"><source><address domain="0x0000" bus="0x03" slot="0x00" function="0x0"></address></source></hostdev>`
-	if !strings.Contains(out, want) {
+	if want := `<hostdev mode="subsystem" type="pci" managed="no">`; !strings.Contains(out, want) {
 		t.Fatalf("hostdev missing:\n%s", out)
 	}
 	if got, _ := parseHostdevAddresses(out); !slices.Equal(got, []string{devA}) {

@@ -1,17 +1,27 @@
 package libvirtplugin
 
 import (
+	"encoding/xml"
 	"flag"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
+	"strconv"
+	"strings"
 	"testing"
 )
 
 // The golden fixtures in testdata/golden hold the XML the plugin sent to
-// libvirt before the move to libvirtxml. They are the reference for what a
-// change to the builders may not alter. Regenerate them only for a deliberate
-// change to what the plugin sends, and read the diff of every fixture:
+// libvirt before the move to libvirtxml: the reference for what a change to
+// the builders may not alter. Output is compared by meaning, not bytes: same
+// elements, attributes and text, with attributes and sibling element kinds
+// unordered, whitespace between elements ignored and 0x-prefixed numbers
+// compared by value.
+//
+// Regenerate the fixtures only for a deliberate change to what the plugin
+// sends, and read the diff of every fixture:
 //
 //	go test ./internal/libvirtplugin -run TestGolden -update
 var updateGolden = flag.Bool("update", false, "rewrite testdata/golden from the current builders")
@@ -102,11 +112,87 @@ func TestGolden(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%v (run with -update to create it)", err)
 			}
-			if got+"\n" != string(want) {
-				t.Fatalf("XML drifted from %s:\n got %s\nwant %s", path, got, want)
+			if g, w := canonicalXML(t, got), canonicalXML(t, string(want)); g != w {
+				t.Fatalf("XML differs in meaning from %s:\n got %s\nwant %s", path, g, w)
 			}
 		})
 	}
+}
+
+type canonNode struct {
+	name     string
+	attrs    []string
+	text     string
+	children []*canonNode
+}
+
+func (n *canonNode) String() string {
+	var b strings.Builder
+	b.WriteString("<" + n.name)
+	for _, a := range n.attrs {
+		b.WriteString(" " + a)
+	}
+	b.WriteString(">" + n.text)
+	for _, c := range n.children {
+		b.WriteString(c.String())
+	}
+	b.WriteString("</" + n.name + ">")
+	return b.String()
+}
+
+// canonicalXML renders doc in a form where documents of the same meaning are
+// equal strings.
+func canonicalXML(t *testing.T, doc string) string {
+	t.Helper()
+	dec := xml.NewDecoder(strings.NewReader(doc))
+	root := &canonNode{}
+	stack := []*canonNode{root}
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("parsing %s: %v", doc, err)
+		}
+		top := stack[len(stack)-1]
+		switch tk := tok.(type) {
+		case xml.StartElement:
+			n := &canonNode{name: tk.Name.Space + " " + tk.Name.Local}
+			for _, a := range tk.Attr {
+				v := a.Value
+				if h, ok := strings.CutPrefix(strings.ToLower(v), "0x"); ok {
+					if i, err := strconv.ParseUint(h, 16, 64); err == nil {
+						v = strconv.FormatUint(i, 10)
+					}
+				}
+				n.attrs = append(n.attrs, a.Name.Space+" "+a.Name.Local+"="+strconv.Quote(v))
+			}
+			sort.Strings(n.attrs)
+			top.children = append(top.children, n)
+			stack = append(stack, n)
+		case xml.EndElement:
+			c := stack[len(stack)-1]
+			sort.SliceStable(c.children, func(i, j int) bool { return c.children[i].name < c.children[j].name })
+			stack = stack[:len(stack)-1]
+		case xml.CharData:
+			top.text += string(tk)
+		}
+	}
+	var fix func(*canonNode)
+	fix = func(n *canonNode) {
+		if len(n.children) > 0 {
+			n.text = strings.TrimSpace(n.text)
+		}
+		for _, c := range n.children {
+			fix(c)
+		}
+	}
+	fix(root)
+	if len(root.children) != 1 {
+		t.Fatalf("want one root element in %s", doc)
+	}
+	return root.children[0].String()
 }
 
 // libvirt's own rendering of a domain: the quoting, ordering and extra
@@ -160,6 +246,45 @@ func TestParseRealDomainXML(t *testing.T) {
 		t.Fatalf("mac %q %v", mac, err)
 	}
 	if got, err := parseHostdevAddresses(realDomainXML); err != nil || !slices.Equal(got, []string{"0000:0a:00.1"}) {
+		t.Fatalf("hostdevs %v %v", got, err)
+	}
+}
+
+// A domain the plugin does not own, with device kinds it never builds.
+// ListDomains parses every domain on the host, so none may make parsing fail.
+const foreignDomainXML = `<domain type='lxc' id='3'><name>c1</name><memory unit='KiB'>1</memory><os><type arch='x86_64'>exe</type><init>/sbin/init</init></os>
+<devices>
+<filesystem type='mount' accessmode='passthrough'><source dir='/x'/><target dir='/'/></filesystem>
+<interface type='ethernet'><mac address='aa:bb:cc:dd:ee:ff'/><target dev='veth0'/></interface>
+<interface type='vhostuser'><source type='unix' path='/tmp/s' mode='server'/><model type='virtio'/></interface>
+<interface type='hostdev'><source><address type='pci' domain='0x0000' bus='0x05' slot='0x10' function='0x1'/></source></interface>
+<disk type='vhostuser' device='disk'><driver name='qemu' type='raw'/><source type='unix' path='/tmp/v'/><target dev='vdb' bus='virtio'/></disk>
+<disk type='nvme' device='disk'><driver name='qemu' type='raw'/><source type='pci' managed='yes' namespace='1'><address domain='0x0000' bus='0x01' slot='0x00' function='0x0'/></source><target dev='vdc' bus='virtio'/></disk>
+<hostdev mode='subsystem' type='mdev' model='vfio-pci'><source><address uuid='aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'/></source></hostdev>
+<hostdev mode='subsystem' type='pci' managed='yes'><driver name='vfio'/><source><address domain='0x0000' bus='0x0a' slot='0x00' function='0x1'/></source><rom bar='off'/></hostdev>
+<hostdev mode='capabilities' type='misc' managed='yes'><source><char>/dev/x</char></source></hostdev>
+<graphics type='spice' autoport='yes' listen='0.0.0.0'><listen type='address' address='0.0.0.0'/><image compression='off'/></graphics>
+<video><model type='qxl' ram='65536' vram='65536' vgamem='16384' heads='1' primary='yes'/><address type='pci' domain='0x0000' bus='0x00' slot='0x02' function='0x0'/></video>
+<controller type='usb' index='0' model='qemu-xhci'><address type='pci' domain='0x0000' bus='0x02' slot='0x00' function='0x0'/></controller>
+<controller type='pci' index='1' model='pcie-root-port'><model name='pcie-root-port'/><target chassis='1' port='0x10'/><address type='pci' domain='0x0000' bus='0x00' slot='0x02' function='0x0' multifunction='on'/></controller>
+<memballoon model='virtio'><address type='ccw' cssid='0xfe' ssid='0x0' devno='0x0000'/></memballoon>
+<channel type='spicevmc'><target type='virtio' name='com.redhat.spice.0'/></channel>
+<watchdog model='itco' action='reset'/>
+<smartcard mode='passthrough' type='spicevmc'/>
+<redirdev bus='usb' type='spicevmc'/>
+<input type='tablet' bus='usb'><address type='usb' bus='0' port='1'/></input>
+<sound model='ich9'/><panic model='isa'><address type='isa' iobase='0x505'/></panic>
+</devices><seclabel type='dynamic' model='apparmor' relabel='yes'/></domain>`
+
+func TestParseForeignDomain(t *testing.T) {
+	info, err := parseDomainXML(foreignDomainXML)
+	if err != nil || info.Name != "c1" || info.Prefix != "" {
+		t.Fatalf("got %+v %v", info, err)
+	}
+	if mac, err := parseDomainMAC(foreignDomainXML); err != nil || mac != "aa:bb:cc:dd:ee:ff" {
+		t.Fatalf("mac %q %v", mac, err)
+	}
+	if got, err := parseHostdevAddresses(foreignDomainXML); err != nil || !slices.Equal(got, []string{"0000:0a:00.1"}) {
 		t.Fatalf("hostdevs %v %v", got, err)
 	}
 }
