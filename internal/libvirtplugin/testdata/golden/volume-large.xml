@@ -1,0 +1,1 @@
+<volume><name>job-b-2</name><capacity unit="bytes">1099511627776</capacity><target><format type="qcow2"></format></target><backingStore><path>/var/lib/libvirt/images/base image.qcow2</path><format type="qcow2"></format></backingStore></volume>

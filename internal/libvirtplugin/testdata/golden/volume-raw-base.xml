@@ -1,0 +1,1 @@
+<volume><name>job-a-1</name><capacity unit="bytes">1073741824</capacity><target><format type="qcow2"></format></target><backingStore><path>/p/b</path><format type="raw"></format></backingStore></volume>
