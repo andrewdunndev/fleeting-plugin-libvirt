@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/digitalocean/go-libvirt v0.0.0-20261013170128-efbbdf578ac8
 	github.com/hashicorp/go-hclog v1.6.3
-	gitlab.com/gitlab-org/fleeting/fleeting v0.0.0-20261214030938-8c5bcccdd045
+	gitlab.com/gitlab-org/fleeting/fleeting v0.0.0-20261217143403-5648e117fd45
 	golang.org/x/crypto v0.62.0
 	libvirt.org/go/libvirtxml v1.12010.0
 )
