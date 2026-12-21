@@ -24,23 +24,23 @@ variables:
   GOFLAGS: -mod=readonly
 
 include:
-  - component: gitlab.com/dunn.dev/pipeline/go-lint@5.1.0
-  - component: gitlab.com/dunn.dev/pipeline/go-audit@5.1.0
-  - component: gitlab.com/dunn.dev/pipeline/reference-check@5.1.0
+  - component: gitlab.com/dunn.dev/pipeline/go-lint@5.1.1
+  - component: gitlab.com/dunn.dev/pipeline/go-audit@5.1.1
+  - component: gitlab.com/dunn.dev/pipeline/reference-check@5.1.1
     inputs:
       reference_ref: main
       fail_on_violation: true
-  - component: gitlab.com/dunn.dev/pipeline/go-build@5.1.0
+  - component: gitlab.com/dunn.dev/pipeline/go-build@5.1.1
     inputs:
       job_name: go-build
       binary_name: fleeting-plugin-libvirt
       package_path: ./cmd/fleeting-plugin-libvirt
-  - component: gitlab.com/dunn.dev/pipeline/release-create@5.1.0
+  - component: gitlab.com/dunn.dev/pipeline/release-create@5.1.1
     inputs:
       stage: publish
       package_name: fleeting-plugin-libvirt
       binary_job: release-oci
-  - component: gitlab.com/dunn.dev/pipeline/github-release@5.1.0
+  - component: gitlab.com/dunn.dev/pipeline/github-release@5.1.1
     inputs:
       stage: publish
       github_repo: andrewdunndev/fleeting-plugin-libvirt
