@@ -40,10 +40,12 @@ Set `FLEETING_PLUGIN_PATH` to the same directory when you install and when you r
 
 ```
 cosign verify \
-  --certificate-identity-regexp '^https://gitlab\.com/dunn\.dev/fleeting-plugin-libvirt//\.gitlab-ci\.yml@refs/tags/.+$' \
-  --certificate-oidc-issuer https://gitlab.com \
-  registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.2
+  --key https://gitlab.com/dunn.dev/pipeline/-/raw/main/containers/estate.pub \
+  --insecure-ignore-tlog=true \
+  registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.2.1
 ```
+
+The key signs releases from 0.2.1 on, without a transparency log entry. For 0.2.0 and earlier, use the command in that tag's README.
 
 ## Use with GitLab Runner
 

@@ -81,11 +81,7 @@ release-oci:
   variables:
     GOFLAGS: ""
     CGO_ENABLED: "0"
-    COSIGN_YES: "true"
     FLEETING_ARTIFACT: gitlab.com/gitlab-org/fleeting/fleeting-artifact/cmd/fleeting-artifact@1b7c6957ad1d0f5d90b3e8f2d416212fd55238b5
-  id_tokens:
-    SIGSTORE_ID_TOKEN:
-      aud: sigstore
   script:
     - |
       for arch in amd64; do
@@ -95,4 +91,4 @@ release-oci:
     - FA="$(go env GOPATH)/bin/fleeting-artifact"
     - $FA login -username "$CI_REGISTRY_USER" -password "$CI_REGISTRY_PASSWORD" "$CI_REGISTRY"
     - IMAGE_DIGEST="$($FA release -dir dist "$CI_REGISTRY_IMAGE:${CI_COMMIT_TAG#v}")"
-    - cosign sign "$IMAGE_DIGEST"
+    - just --justfile /opt/dunn-pipeline/justfile image-sign "$IMAGE_DIGEST"
