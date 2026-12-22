@@ -21,8 +21,10 @@ type DomainInfo struct {
 	// Prefix comes from the plugin's metadata namespace and is
 	// empty for domains that do not carry it.
 	Prefix string
-	// Lease is nil for a domain without one.
-	Lease *vmLease
+	// Lease is nil for a domain without one, and for one whose lease cannot
+	// be read, which LeaseErr then explains.
+	Lease    *vmLease
+	LeaseErr error
 }
 
 // DomainCaps is the part of libvirt's domain capabilities the plugin checks.

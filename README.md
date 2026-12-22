@@ -205,8 +205,8 @@ whose lease ran out.
 `fleeting-plugin-libvirt reap [-uri URI]` removes the rest. It reads every active
 VM on the connection, needs no configuration, and removes a VM and its volumes
 only when its lease ran out more than a minute ago **and** its daemon no longer
-exists. It prints a line per VM removed, and exits 1 when it could not judge or
-remove one. Run it from the shipped
+exists. It prints a line per VM removed and per VM of the plugin that has no
+lease, and exits 1 when it could not judge or remove one. Run it from the shipped
 [service](examples/fleeting-plugin-libvirt-reap.service) and
 [timer](examples/fleeting-plugin-libvirt-reap.timer): one timer serves every
 runner entry and scale set on the host. Set the plugin version in the service,
@@ -246,6 +246,7 @@ What it does not cover:
   hides other accounts' processes. The reaper cannot judge those VMs once their
   lease runs out: it leaves them, says so and exits 1. A daemon that starts later
   leaves them out too, with a warning, until you destroy the domain.
+- A lease that cannot be read, such as one edited by hand, is treated the same.
 - A volume whose VM is gone is deleted by the next plugin with that
   `name_prefix`, not by the reaper.
 

@@ -44,6 +44,23 @@ type vmLease struct {
 	Expires int64 `xml:"expires"`
 }
 
+// parseLease reads the lease from a domain's wrapped metadata, nil if it holds
+// none. A lease that lacks a value is an error: read as zero, it would pass for
+// one that ran out long ago under a daemon that is gone.
+func parseLease(metadata []byte) (*vmLease, error) {
+	var m struct {
+		Lease *vmLease `xml:"urn:fleeting-plugin-libvirt:lease:v1 lease"`
+	}
+	if err := xml.Unmarshal(metadata, &m); err != nil {
+		return nil, fmt.Errorf("unreadable lease: %w", err)
+	}
+	l := m.Lease
+	if l != nil && (l.Daemon.PID <= 0 || l.Daemon.Start == 0 || l.Daemon.PIDNS == "" || l.Pool == "" || l.Expires == 0) {
+		return nil, errors.New("unreadable lease: pid, start, pidns, pool or expires is missing")
+	}
+	return l, nil
+}
+
 // normalizeLease reads reap_after.
 func (c *Config) normalizeLease() error {
 	if c.ReapAfter == "" {
@@ -151,8 +168,13 @@ func (g *InstanceGroup) renewLease(ctx context.Context, name string) error {
 
 // keepLease renews the lease of an instance or claims it from an earlier
 // daemon, and returns the state to report, empty for an instance to leave out.
-// An expired lease is never claimed, since the reaper may be acting on it.
+// An expired lease is never claimed, since the reaper may be acting on it, nor
+// is an unreadable one, which may be another daemon's.
 func (g *InstanceGroup) keepLease(ctx context.Context, d DomainInfo) (provider.State, error) {
+	if d.LeaseErr != nil {
+		g.log.Warn("leaving out an instance; destroy its domain if no job uses it", "name", d.Name, "err", d.LeaseErr)
+		return "", nil
+	}
 	if d.Lease == nil && g.reapAfter == 0 {
 		return provider.StateRunning, nil
 	}

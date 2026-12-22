@@ -68,6 +68,20 @@ func exitedPID(t *testing.T) int {
 	return cmd.ProcessState.Pid()
 }
 
+// unreadableLeases returns a long expired lease of the given daemon once for
+// each value it can lack, and one with a value that does not parse.
+func unreadableLeases(pid int) []string {
+	const open, end = `<lease xmlns="` + leaseNS + `">`, `</lease>`
+	full := fmt.Sprintf(open+`<daemon><pid>%d</pid><start>100</start><pidns>`+testPIDNS+`</pidns></daemon><pool>pool</pool><expires>1</expires>`+end, pid)
+	out := []string{open + end, strings.Replace(full, "<expires>1<", "<expires>soon<", 1)}
+	for _, tag := range []string{"pid", "start", "pidns", "pool", "expires"} {
+		before, rest, _ := strings.Cut(full, "<"+tag+">")
+		_, after, _ := strings.Cut(rest, "</"+tag+">")
+		out = append(out, before+after, before+"<"+tag+"></"+tag+">"+after)
+	}
+	return out
+}
+
 func leaseConfig() Config {
 	c := baseConfig()
 	c.ReapAfter = "10m"
@@ -78,15 +92,21 @@ func leaseConfig() Config {
 // lease adds none.
 func (f *fakeClient) addInstance(t *testing.T, id string, lease *vmLease) string {
 	t.Helper()
+	if lease == nil {
+		return f.addInstanceWithLeaseXML(t, id, "")
+	}
+	b, err := xml.Marshal(lease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f.addInstanceWithLeaseXML(t, id, string(b))
+}
+
+func (f *fakeClient) addInstanceWithLeaseXML(t *testing.T, id, lease string) string {
+	t.Helper()
 	s := fullSpec()
 	s.Name = "job-" + prefixTag("job-") + "-" + id
-	if lease != nil {
-		b, err := xml.Marshal(lease)
-		if err != nil {
-			t.Fatal(err)
-		}
-		s.LeaseXML = string(b)
-	}
+	s.LeaseXML = lease
 	doc, err := domainXML(s)
 	if err != nil {
 		t.Fatal(err)
@@ -179,7 +199,7 @@ func TestUpdateClaimsBeforeItReports(t *testing.T) {
 func TestUpdateFailsWhenItCannotClaim(t *testing.T) {
 	fakeProc(t)
 	g, f := newGroup(t, leaseConfig(), false)
-	f.addInstance(t, "00000001", &vmLease{Daemon: daemon{PID: exitedPID(t), PIDNS: testPIDNS}, Pool: "pool", Expires: testUptime + 1})
+	f.addInstance(t, "00000001", &vmLease{Daemon: daemon{PID: exitedPID(t), Start: 5, PIDNS: testPIDNS}, Pool: "pool", Expires: testUptime + 1})
 	f.setLeaseErr = errors.New("busy")
 	err := g.Update(context.Background(), func(name string, s provider.State) { t.Errorf("reported %s as %s", name, s) })
 	if err == nil || !strings.Contains(err.Error(), "claiming the lease") {
@@ -214,7 +234,7 @@ func TestUpdateNeverClaimsAnExpiredLease(t *testing.T) {
 func TestUpdateRemovesLeaseWhenReapAfterIsUnset(t *testing.T) {
 	fakeProc(t)
 	g, f := newGroup(t, baseConfig(), false)
-	name := f.addInstance(t, "00000001", &vmLease{Daemon: daemon{PID: exitedPID(t), PIDNS: testPIDNS}, Pool: "pool", Expires: testUptime + 1})
+	name := f.addInstance(t, "00000001", &vmLease{Daemon: daemon{PID: exitedPID(t), Start: 5, PIDNS: testPIDNS}, Pool: "pool", Expires: testUptime + 1})
 	if got := states(t, g); got[name] != provider.StateRunning {
 		t.Fatalf("reported %v", got)
 	}
@@ -242,5 +262,24 @@ func TestHeartbeatRenewsTheLeaseOrFails(t *testing.T) {
 	f.setLeaseErr = errors.New("busy")
 	if err := g.Heartbeat(context.Background(), name); !errors.Is(err, provider.ErrInstanceUnhealthy) {
 		t.Fatalf("healthy without a renewed lease: %v", err)
+	}
+}
+
+// Another daemon may hold an unreadable lease, and one such VM must not stop
+// Update for the rest.
+func TestUpdateLeavesOutAnUnreadableLease(t *testing.T) {
+	for _, reapAfter := range []string{"10m", ""} {
+		for _, lease := range unreadableLeases(exitedPID(t)) {
+			fakeProc(t)
+			c := baseConfig()
+			c.ReapAfter = reapAfter
+			g, f := newGroup(t, c, false)
+			f.addInstanceWithLeaseXML(t, "00000001", lease)
+			healthy := f.addInstance(t, "00000002", nil)
+			got := states(t, g)
+			if len(got) != 1 || got[healthy] != provider.StateRunning || len(f.domains) != 2 || len(f.volumes) != 4 {
+				t.Errorf("reap_after %q, %s: reported %v, domains %v, volumes %v", reapAfter, lease, got, f.domains, f.volumes)
+			}
+		}
 	}
 }

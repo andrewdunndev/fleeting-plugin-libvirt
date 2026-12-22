@@ -61,10 +61,30 @@ func TestReapRemovesOnlyExpiredLeasesOfDeadDaemons(t *testing.T) {
 			if tc.removed != strings.Contains(out.String(), "removed "+name) {
 				t.Fatalf("removed=%t but printed %q", tc.removed, out.String())
 			}
+			if (tc.lease == nil) != strings.Contains(out.String(), "left "+name+": it has no lease") {
+				t.Fatalf("lease %v but printed %q", tc.lease, out.String())
+			}
 			if want := map[bool]int{true: 0, false: 2}[tc.removed]; len(f.volumes) != want {
 				t.Fatalf("volumes left: %v, want %d", f.volumes, want)
 			}
 		})
+	}
+}
+
+// The daemon is alive in one half and gone in the other: neither may matter.
+func TestReapLeavesAnUnreadableLease(t *testing.T) {
+	for _, lease := range append(unreadableLeases(os.Getppid()), unreadableLeases(exitedPID(t))...) {
+		fakeProc(t)
+		f := newFake()
+		name := f.addInstanceWithLeaseXML(t, "00000001", lease)
+		var out bytes.Buffer
+		err := reap(context.Background(), f, &out)
+		if err == nil || !strings.Contains(err.Error(), "left "+name+": unreadable lease") || out.Len() > 0 {
+			t.Errorf("%s: err=%v printed %q", lease, err, out.String())
+		}
+		if f.domains[name] == nil || len(f.volumes) != 2 {
+			t.Errorf("%s: domains %v, volumes %v", lease, f.domains, f.volumes)
+		}
 	}
 }
 
@@ -74,8 +94,8 @@ func TestReapGoesOnPastOneItCannotJudge(t *testing.T) {
 	dead := daemon{PID: exitedPID(t), Start: 100, PIDNS: testPIDNS}
 	elsewhere := dead
 	elsewhere.PIDNS = "pid:[2]"
-	kept := f.addInstance(t, "00000001", &vmLease{Daemon: elsewhere, Pool: "pool"})
-	f.addInstance(t, "00000002", &vmLease{Daemon: dead, Pool: "pool"})
+	kept := f.addInstance(t, "00000001", &vmLease{Daemon: elsewhere, Pool: "pool", Expires: 1})
+	f.addInstance(t, "00000002", &vmLease{Daemon: dead, Pool: "pool", Expires: 1})
 	f.domains["broken"] = &fakeDomain{xml: "<domain", running: true}
 	err := reap(context.Background(), f, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), kept) || !strings.Contains(err.Error(), "parsing domain XML") {
@@ -89,7 +109,7 @@ func TestReapGoesOnPastOneItCannotJudge(t *testing.T) {
 func TestReapReportsFailedRemoval(t *testing.T) {
 	fakeProc(t)
 	f := newFake()
-	name := f.addInstance(t, "00000001", &vmLease{Daemon: daemon{PID: exitedPID(t), PIDNS: testPIDNS}, Pool: "pool"})
+	name := f.addInstance(t, "00000001", &vmLease{Daemon: daemon{PID: exitedPID(t), Start: 5, PIDNS: testPIDNS}, Pool: "pool", Expires: 1})
 	f.destroyErr = errors.New("busy")
 	var out bytes.Buffer
 	if err := reap(context.Background(), f, &out); err == nil || !strings.Contains(err.Error(), name) || out.Len() > 0 {
@@ -114,7 +134,7 @@ func TestReapSeesLeaseWrittenDuringTheRead(t *testing.T) {
 		fakeProc(t)
 		dead.PID = exitedPID(t)
 		f := newFake()
-		name := f.addInstance(t, "00000001", &vmLease{Daemon: dead, Pool: "pool"})
+		name := f.addInstance(t, "00000001", &vmLease{Daemon: dead, Pool: "pool", Expires: 1})
 		f.afterActiveRead = func() {
 			b, _ := xml.Marshal(vmLease{Daemon: dead, Pool: "pool", Expires: testUptime + 600})
 			if err := f.SetLease(context.Background(), name, string(b)); err != nil {

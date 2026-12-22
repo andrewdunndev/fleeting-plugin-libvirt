@@ -211,12 +211,13 @@ func parseDomainXML(s string) (DomainInfo, error) {
 		// restores the root the namespace lookup needs.
 		var m struct {
 			Instance instanceMeta `xml:"urn:fleeting-plugin-libvirt:v1 instance"`
-			Lease    *vmLease     `xml:"urn:fleeting-plugin-libvirt:lease:v1 lease"`
 		}
-		if err := xml.Unmarshal([]byte("<metadata>"+d.Metadata.XML+"</metadata>"), &m); err != nil {
-			return DomainInfo{}, fmt.Errorf("parsing domain metadata: %w", err)
+		doc := []byte("<metadata>" + d.Metadata.XML + "</metadata>")
+		if err := xml.Unmarshal(doc, &m); err != nil {
+			return DomainInfo{}, fmt.Errorf("parsing the metadata of domain %s: %w", d.Name, err)
 		}
-		info.Prefix, info.Lease = m.Instance.Prefix, m.Lease
+		info.Prefix = m.Instance.Prefix
+		info.Lease, info.LeaseErr = parseLease(doc)
 	}
 	return info, nil
 }

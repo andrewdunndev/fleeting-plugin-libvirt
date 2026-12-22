@@ -35,8 +35,8 @@ func Reap(ctx context.Context, args []string, out io.Writer) error {
 	return reap(ctx, client, out)
 }
 
-// reap prints a line for each VM it removes and returns an error for those it
-// could not judge or remove.
+// reap prints a line for each VM it removes or finds without a lease, and
+// returns an error for those it could not judge or remove.
 func reap(ctx context.Context, client Client, out io.Writer) error {
 	// The clock is read before the domains: a claim landing between the two
 	// reads is then seen, not judged by the lease it replaced.
@@ -55,7 +55,18 @@ func reap(ctx context.Context, client Client, out io.Writer) error {
 			errs = append(errs, err)
 			continue
 		}
-		if d.Prefix == "" || d.Lease == nil || now < d.Lease.Expires+reapMargin {
+		if d.Prefix == "" {
+			continue
+		}
+		if d.LeaseErr != nil {
+			errs = append(errs, fmt.Errorf("left %s: %w", d.Name, d.LeaseErr))
+			continue
+		}
+		if d.Lease == nil {
+			_, _ = fmt.Fprintf(out, "left %s: it has no lease\n", d.Name)
+			continue
+		}
+		if now < d.Lease.Expires+reapMargin {
 			continue
 		}
 		gone, err := d.Lease.Daemon.gone()
