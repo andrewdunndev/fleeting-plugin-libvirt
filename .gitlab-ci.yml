@@ -24,30 +24,30 @@ variables:
   GOFLAGS: -mod=readonly
 
 include:
-  - component: gitlab.com/dunn.dev/pipeline/go-lint@5.2.0
-  - component: gitlab.com/dunn.dev/pipeline/go-audit@5.2.0
-  - component: gitlab.com/dunn.dev/pipeline/reference-check@5.2.0
+  - component: gitlab.com/dunn.dev/pipeline/go-lint@5.4.0
+  - component: gitlab.com/dunn.dev/pipeline/go-audit@5.4.0
+  - component: gitlab.com/dunn.dev/pipeline/reference-check@5.4.0
     inputs:
       reference_ref: main
       fail_on_violation: true
-  - component: gitlab.com/dunn.dev/pipeline/go-build@5.2.0
+  - component: gitlab.com/dunn.dev/pipeline/go-build@5.4.0
     inputs:
       job_name: go-build
       binary_name: fleeting-plugin-libvirt
       package_path: ./cmd/fleeting-plugin-libvirt
-  - component: gitlab.com/dunn.dev/pipeline/release-create@5.2.0
+  - component: gitlab.com/dunn.dev/pipeline/release-create@5.4.0
     inputs:
       stage: publish
       package_name: fleeting-plugin-libvirt
       binary_job: release-oci
-  - component: gitlab.com/dunn.dev/pipeline/github-release@5.2.0
+  - component: gitlab.com/dunn.dev/pipeline/github-release@5.4.0
     inputs:
       stage: publish
       github_repo: andrewdunndev/fleeting-plugin-libvirt
 
 test:
   stage: test
-  image: registry.gitlab.com/dunn.dev/pipeline/ci-go:5.2.0
+  image: registry.gitlab.com/dunn.dev/pipeline/ci-go:5
   variables:
     GOMODCACHE: $CI_PROJECT_DIR/.gomodcache
     GOCACHE: $CI_PROJECT_DIR/.gocache
@@ -67,15 +67,14 @@ test:
 libvirtd:
   extends: test
   script:
-    - apt-get update -qq
-    - apt-get install -qqy --no-install-recommends libvirt-daemon
+    - dnf install -y --setopt=install_weak_deps=False libvirt-daemon
     - FLEETING_LIBVIRT_LIBVIRTD=/usr/sbin/libvirtd go test -race -count=1 -timeout 5m -run TestRedialAcrossLibvirtdRestart -v ./internal/libvirtplugin
 
 # Pushes the plugin as a fleeting-artifact OCI image to this project's
 # container registry, which must be enabled.
 release-oci:
   stage: release
-  image: registry.gitlab.com/dunn.dev/pipeline/ci-go:5.2.0
+  image: registry.gitlab.com/dunn.dev/pipeline/ci-go:5
   rules:
     - if: $CI_COMMIT_TAG
   variables:
