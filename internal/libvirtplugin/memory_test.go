@@ -178,6 +178,9 @@ func TestUnreadableMemoryFailsCreateWithoutARefusal(t *testing.T) {
 		{"domain without memory", "MemAvailable: 99999999 kB\n", func(f *fakeClient) {
 			f.domains["x"] = &fakeDomain{running: true, xml: "<domain><name>x</name></domain>"}
 		}, `domain "x"`},
+		{"domain memory in another unit", "MemAvailable: 99999999 kB\n", func(f *fakeClient) {
+			f.domains["x"] = &fakeDomain{running: true, xml: "<domain><name>x</name><memory unit='GiB'>1</memory></domain>"}
+		}, `domain "x"`},
 		{"meminfo", "MemFree: 99999999 kB\n", func(*fakeClient) {}, "MemAvailable"},
 		{"meminfo missing", "", func(*fakeClient) { _ = os.Remove(meminfoPath) }, "no such file"},
 	}
