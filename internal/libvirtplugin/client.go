@@ -21,6 +21,8 @@ type DomainInfo struct {
 	// Prefix comes from the plugin's metadata namespace and is
 	// empty for domains that do not carry it.
 	Prefix string
+	// Lease is nil for a domain without one.
+	Lease *vmLease
 }
 
 // DomainCaps is the part of libvirt's domain capabilities the plugin checks.
@@ -49,6 +51,9 @@ type Client interface {
 	// CreateDomain defines and starts a transient domain.
 	CreateDomain(ctx context.Context, xml string) error
 	DestroyDomain(ctx context.Context, name string) error
+	// SetLease replaces the lease element in a running domain's metadata; an
+	// empty xml removes it.
+	SetLease(ctx context.Context, name, xml string) error
 	// ListDomains returns the domains whose name starts with namePrefix.
 	ListDomains(ctx context.Context, namePrefix string) ([]DomainInfo, error)
 	DomainRunning(ctx context.Context, name string) (bool, error)

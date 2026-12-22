@@ -280,6 +280,28 @@ func (c *libvirtClient) DestroyDomain(ctx context.Context, name string) (err err
 	return err
 }
 
+func (c *libvirtClient) SetLease(ctx context.Context, name, xml string) (err error) {
+	l, done, err := c.conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer done(&err)
+	d, err := lookupDomain(l, name)
+	if err != nil {
+		return err
+	}
+	var meta libvirt.OptString
+	if xml != "" {
+		meta = libvirt.OptString{xml}
+	}
+	err = l.DomainSetMetadata(d, int32(libvirt.DomainMetadataElement), meta,
+		libvirt.OptString{"lease"}, libvirt.OptString{leaseNS}, libvirt.DomainAffectLive)
+	if hasCode(err, libvirt.ErrNoDomain, libvirt.ErrOperationInvalid) {
+		return fmt.Errorf("domain %q: %w", name, ErrNotFound)
+	}
+	return err
+}
+
 func (c *libvirtClient) ListDomains(ctx context.Context, namePrefix string) (_ []DomainInfo, err error) {
 	l, done, err := c.conn(ctx)
 	if err != nil {

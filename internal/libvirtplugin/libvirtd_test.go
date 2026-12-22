@@ -2,6 +2,8 @@ package libvirtplugin
 
 import (
 	"context"
+	"encoding/xml"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -190,5 +192,57 @@ func TestRedialAcrossLibvirtdRestart(t *testing.T) {
 			buf := make([]byte, 1<<16)
 			t.Fatalf("%d goroutines after Close, %d before the dial:\n%s", runtime.NumGoroutine(), base, buf[:runtime.Stack(buf, true)])
 		}
+	}
+}
+
+// TestSetLeaseOnLibvirt writes a lease through the test driver of a private
+// libvirtd and reads it back: replaced, not added to, beside the ownership
+// element, and removed. It skips unless FLEETING_LIBVIRT_LIBVIRTD names a
+// libvirtd binary.
+func TestSetLeaseOnLibvirt(t *testing.T) {
+	bin := os.Getenv("FLEETING_LIBVIRT_LIBVIRTD")
+	if bin == "" {
+		t.Skip("FLEETING_LIBVIRT_LIBVIRTD is not set")
+	}
+	c, err := dialLibvirt("test:///default?socket=" + url.QueryEscape(startLibvirtd(t, bin).sock))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	element := func(expires int64) string {
+		b, err := xml.Marshal(vmLease{Daemon: daemon{PID: 7, Start: 8, PIDNS: testPIDNS}, Pool: "pool", Expires: expires})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	meta, err := xml.Marshal(instanceMeta{Prefix: "job-"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := c.CreateDomain(ctx, "<domain type='test'><name>job-a</name><memory>8192</memory><os><type>hvm</type></os><metadata>"+
+		string(meta)+element(1)+"</metadata></domain>"); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []int64{1, 2, 3, 0} {
+		if want > 1 {
+			err = c.SetLease(ctx, "job-a", element(want))
+		} else if want == 0 {
+			err = c.SetLease(ctx, "job-a", "")
+		}
+		if err != nil {
+			t.Fatalf("lease %d: %v", want, err)
+		}
+		doms, err := c.ListDomains(ctx, "job-a")
+		if err != nil || len(doms) != 1 || doms[0].Prefix != "job-" {
+			t.Fatalf("lease %d: got %+v %v", want, doms, err)
+		}
+		if l := doms[0].Lease; want == 0 && l != nil || want > 0 && (l == nil || l.Expires != want || l.Daemon != daemon{PID: 7, Start: 8, PIDNS: testPIDNS}) {
+			t.Fatalf("lease %d read back as %+v", want, l)
+		}
+	}
+	if err := c.SetLease(ctx, "job-gone", element(1)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing domain: %v", err)
 	}
 }

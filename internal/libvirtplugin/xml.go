@@ -29,6 +29,7 @@ type domainSpec struct {
 	TPM            bool
 	PCIAddress     string // lower-case PCI address of the hostdev; empty adds none
 	AuthorizedKey  string
+	LeaseXML       string // empty adds no lease
 }
 
 // instanceMeta is the plugin's own element in domain metadata, how a domain
@@ -50,7 +51,7 @@ func domainXML(s domainSpec) (string, error) {
 		Type:       "kvm",
 		Name:       s.Name,
 		Title:      s.Title,
-		Metadata:   &libvirtxml.DomainMetadata{XML: string(meta)},
+		Metadata:   &libvirtxml.DomainMetadata{XML: string(meta) + s.LeaseXML},
 		Memory:     &libvirtxml.DomainMemory{Unit: "MiB", Value: uint(s.MemoryMiB)},
 		VCPU:       &libvirtxml.DomainVCPU{Value: uint(s.VCPU)},
 		OS:         &libvirtxml.DomainOS{Type: &libvirtxml.DomainOSType{Type: "hvm"}},
@@ -210,11 +211,12 @@ func parseDomainXML(s string) (DomainInfo, error) {
 		// restores the root the namespace lookup needs.
 		var m struct {
 			Instance instanceMeta `xml:"urn:fleeting-plugin-libvirt:v1 instance"`
+			Lease    *vmLease     `xml:"urn:fleeting-plugin-libvirt:lease:v1 lease"`
 		}
 		if err := xml.Unmarshal([]byte("<metadata>"+d.Metadata.XML+"</metadata>"), &m); err != nil {
 			return DomainInfo{}, fmt.Errorf("parsing domain metadata: %w", err)
 		}
-		info.Prefix = m.Instance.Prefix
+		info.Prefix, info.Lease = m.Instance.Prefix, m.Lease
 	}
 	return info, nil
 }

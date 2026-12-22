@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 const (
@@ -52,6 +53,7 @@ type Config struct {
 	MemoryBudgetMiB       map[string]int    `json:"memory_budget_mib"`
 	MemoryOverheadMiB     int               `json:"memory_overhead_mib"`
 	ReservedHostMemoryMiB int               `json:"reserved_host_memory_mib"`
+	ReapAfter             string            `json:"reap_after"`
 	MaxSize               int               `json:"max_size"`
 	Firmware              string            `json:"firmware"`
 	SecureBoot            bool              `json:"secure_boot"`
@@ -60,6 +62,9 @@ type Config struct {
 	PCIDevices            []string          `json:"pci_devices"`
 	NWFilter              string            `json:"nwfilter"`
 	NWFilterParameters    map[string]string `json:"nwfilter_parameters"`
+
+	// reapAfter is ReapAfter as normalize read it, 0 for no lease.
+	reapAfter time.Duration
 }
 
 // UnmarshalJSON decodes strictly but defers the error to Init, so a bad key
@@ -133,6 +138,9 @@ func (c *Config) normalize() error {
 		return fmt.Errorf("plugin_config.resource_partition %q must be an absolute cgroup path such as /machine/ci", c.ResourcePartition)
 	}
 	if err := c.normalizeMemory(); err != nil {
+		return err
+	}
+	if err := c.normalizeLease(); err != nil {
 		return err
 	}
 	return c.normalizePCI()

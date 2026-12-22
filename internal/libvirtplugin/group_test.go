@@ -813,6 +813,8 @@ func TestConfigValidation(t *testing.T) {
 		}, "gives /machine/ci 5119 MiB, but one instance needs 5120 MiB"},
 		{"negative overhead", func(c *Config) { c.MemoryOverheadMiB = -1 }, "memory_overhead_mib"},
 		{"negative reserve", func(c *Config) { c.ReservedHostMemoryMiB = -1 }, "reserved_host_memory_mib"},
+		{"reap_after without a unit", func(c *Config) { c.ReapAfter = "90" }, "reap_after"},
+		{"reap_after too short", func(c *Config) { c.ReapAfter = "4m59s" }, "at least 5m"},
 		{"multiline title", func(c *Config) { c.Title = "a\nb" }, "title"},
 		{"relative partition", func(c *Config) { c.ResourcePartition = "machine/ci" }, "resource_partition"},
 		{"firmware unset", func(c *Config) { c.Firmware = "" }, "firmware is required"},
