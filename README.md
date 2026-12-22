@@ -12,7 +12,9 @@ Each instance is a qcow2 overlay on `base_volume_name` plus a transient domain
 that libvirt removes when it stops. The plugin talks to libvirt in pure Go, so the binary is static and needs no libvirt headers. The documented and tested transport is the local unix socket; only the local unix socket is supported. It deletes
 only what it created under its `name_prefix`, and deletes nothing at Init or Shutdown,
 so a restart or a second process with its own `name_prefix` on
-the same libvirt never destroys a running instance. No hardware is needed to build or test it.
+the same libvirt never destroys a running instance. The optional `reap`
+subcommand removes VMs under any prefix, but only those whose lease ran out and
+whose daemon is gone. No hardware is needed to build or test it.
 
 ## Install
 
@@ -131,6 +133,7 @@ An unknown key fails Init and names the key.
 | `memory_budget_mib` | none | map of cgroup partition to MiB: the most memory the VMs in that partition and below it may be configured with, overhead included. Names only `resource_partition` and partitions above it. Requires `lock_file`; see Memory limits |
 | `memory_overhead_mib` | 1024 | what each VM is charged against a budget on top of its memory, for QEMU itself; 0 means the default. An estimate, not a measurement |
 | `reserved_host_memory_mib` | 0 (off) | host memory to keep available after the new instance and every running VM have touched all of theirs. Requires `lock_file`; see Memory limits |
+| `reap_after` | none | duration such as `"2h30m"`, at least `5m`: leases each VM to the daemon that started the plugin, so that `reap` can remove it once that daemon is gone and the lease has run out. Unset, a VM has no lease and is never reaped. Needs `/proc`; see Leftover VMs |
 
 `admit_command` sees `FLEETING_LIBVIRT_NAME`, `FLEETING_LIBVIRT_MEMORY_MIB` and
 `FLEETING_LIBVIRT_VCPU_COUNT`. A refusal stops Increase; the instances already
@@ -189,6 +192,63 @@ the one for `/machine/ci/forks`.
   `/proc/meminfo` cannot be read, the create fails with `memory check for <name>`,
   not with a refusal.
 
+### Leftover VMs
+
+A VM outlives the daemon that asked for it, so a daemon that dies and stays down
+leaves its VMs running. With `reap_after` set, each VM carries a lease in its
+libvirt metadata: the daemon's pid, start time and PID namespace, and an expiry.
+Update renews it once it is a minute old, which fleeting's default interval makes
+every minute or two, and Heartbeat renews it every time and fails if it cannot. A daemon that starts again claims
+the VMs whose lease is still valid before it reports them, and removes those
+whose lease ran out.
+
+`fleeting-plugin-libvirt reap [-uri URI]` removes the rest. It reads every active
+VM on the connection, needs no configuration, and removes a VM and its volumes
+only when its lease ran out more than a minute ago **and** its daemon no longer
+exists. It prints a line per VM removed, and exits 1 when it could not judge or
+remove one. Run it from the shipped
+[service](examples/fleeting-plugin-libvirt-reap.service) and
+[timer](examples/fleeting-plugin-libvirt-reap.timer): one timer serves every
+runner entry and scale set on the host. Set the plugin version in the service,
+then install both as user units of a lingering account in the `libvirt` group,
+since an SELinux host refuses a system service on the libvirt socket. Use another
+account than forgehand's, or one dead user manager stops both.
+
+```
+sudo useradd --system --create-home --home-dir /var/srv/vm-reap --groups libvirt vm-reap
+sudo loginctl enable-linger vm-reap
+sudo -u vm-reap mkdir -p ~vm-reap/.config/systemd/user
+sudo install -o vm-reap -m 0644 fleeting-plugin-libvirt-reap.service fleeting-plugin-libvirt-reap.timer ~vm-reap/.config/systemd/user/
+sudo -u vm-reap XDG_RUNTIME_DIR=/run/user/$(id -u vm-reap) systemctl --user enable --now fleeting-plugin-libvirt-reap.timer
+```
+
+While the timer runs, a leftover goes at most `reap_after` plus six minutes after
+its daemon dies. Choose `reap_after` by what can still be running then:
+
+- **gitlab-runner:** `"15m"`. It cannot resume a job, so its jobs end with it.
+- **forgehand:** the longest job plus 30 minutes, so `"6h30m"` at GitHub's
+  default limit of 360 minutes. A job goes on in the guest without the daemon,
+  and nothing renews the lease meanwhile.
+
+The 30 minutes assume that a job starts within 30 minutes of the VM being handed
+out, or never. forgehand enforces that itself only while it runs: `listen_timeout`
+plus `idle_timeout`, 8 minutes by default. GitHub may still give a job to an idle
+runner whose daemon is dead, so the guest's runner start script must stop a
+listener that has started no job by `idle_timeout` plus a margin. Without that, a
+job that starts late can be cut off by the reaper. If you raise those timeouts,
+raise `reap_after` with them.
+
+What it does not cover:
+
+- A daemon that is alive keeps its VMs whatever their lease says, even if its
+  plugin has died, because their jobs may be running.
+- A daemon in a container has its own PID namespace, and `hidepid` on `/proc`
+  hides other accounts' processes. The reaper cannot judge those VMs once their
+  lease runs out: it leaves them, says so and exits 1. A daemon that starts later
+  leaves them out too, with a warning, until you destroy the domain.
+- A volume whose VM is gone is deleted by the next plugin with that
+  `name_prefix`, not by the reaper.
+
 ### Guest network
 
 fleeting does not verify guest host keys, so a guest that answers a sibling's address receives that sibling's session. Port isolation on the network does not stop a guest's ARP reply reaching the host; only an nwfilter does. Attach `clean-traffic` and learn each address from DHCP, not from the first packet seen:
@@ -224,7 +284,8 @@ The secure-boot firmware descriptors require SMM, so `secure_boot` turns it on, 
 - **Ownership.** Domains are listed by `name_prefix`. A domain or volume is ours when it carries our `name_prefix`. Domains match by their metadata prefix; Update, Decrease and orphan reaping all use that rule. Volumes carry no metadata, so they match by a tag derived from the prefix in their
   name: Decrease deletes a volume only under a minted name, and with no domain
   it removes only minted names. Update reports only our domains, all as
-  running; a stopped or paused domain is removed only when the caller runs
+  running, except those whose lease ran out under an earlier daemon (see
+  Leftover VMs); a stopped or paused domain is removed only when the caller runs
   Heartbeat (forgehand with a heartbeat function, or the runner with
   `FF_USE_FLEETING_ACQUIRE_HEARTBEATS`), which fails and leads to Decrease.
   Update also deletes our volumes that have no domain and no create in
@@ -269,7 +330,7 @@ The secure-boot firmware descriptors require SMM, so `secure_boot` turns it on, 
   so bridges and container networks in
   the guest are ignored. It then waits within the same two minutes for the SSH
   port (`protocol_port`) to accept connections. Heartbeat needs a running domain
-  and an open SSH port.
+  and an open SSH port, and with `reap_after` a renewed lease.
 - **Connection.** The libvirt connection is redialed on the next call after
   libvirtd drops it, or after a call fails with `client socket is closed`,
   which libvirt can report while the socket itself stays open. The failed

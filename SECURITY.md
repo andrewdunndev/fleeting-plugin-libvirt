@@ -20,7 +20,8 @@ disclosure date within thirty days. Please do not open a public issue first.
 ## In scope
 
 - Destroying or deleting a domain or volume that the plugin did not create under
-  its `name_prefix`.
+  its `name_prefix`, or, with `reap`, one whose lease is valid or whose daemon
+  is still running.
 - Leaking the generated private key through logs, errors or the domain XML.
 - Starting a VM without taking `lock_file`, checking the memory limits or
   running `admit_command` when they are configured.
