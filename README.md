@@ -126,8 +126,11 @@ An unknown key fails Init and names the key.
 | `nwfilter_parameters` | none | string map passed to the filter as `<parameter name= value=/>`; requires `nwfilter` |
 | `title` | none | domain `<title>`, one line |
 | `resource_partition` | none | cgroup partition such as `/machine/ci`; it must exist |
-| `lock_file` | none | held across admission, volume creation and start of each instance; waiting longer than five minutes for it refuses that Increase. Use a directory that is not sticky and world-writable (for example under `/run`), shared by every account that runs the plugin |
+| `lock_file` | none | held across the memory checks, admission, volume creation and start of each instance; waiting longer than five minutes for it refuses that Increase. Use a directory that is not sticky and world-writable (for example under `/run`), shared by every account that runs the plugin |
 | `admit_command` | none | run with `/bin/sh -c` under the lock; non-zero refuses that instance, and it is killed with its children after two minutes. Requires `lock_file` |
+| `memory_budget_mib` | none | map of cgroup partition to MiB: the most memory the VMs in that partition and below it may be configured with, overhead included. Names only `resource_partition` and partitions above it. Requires `lock_file`; see Memory limits |
+| `memory_overhead_mib` | 1024 | what each VM is charged against a budget on top of its memory, for QEMU itself; 0 means the default. An estimate, not a measurement |
+| `reserved_host_memory_mib` | 0 (off) | host memory to keep available after the new instance and every running VM have touched all of theirs. Requires `lock_file`; see Memory limits |
 
 `admit_command` sees `FLEETING_LIBVIRT_NAME`, `FLEETING_LIBVIRT_MEMORY_MIB` and
 `FLEETING_LIBVIRT_VCPU_COUNT`. A refusal stops Increase; the instances already
@@ -136,11 +139,55 @@ started are returned without an error, and fleeting asks again later.
 After a refusal, a lock timeout or a pool with no free device, Increase holds
 further creates without running `admit_command`. The hold lasts 15 seconds and
 doubles with each consecutive refusal, up to five minutes. A successful create
-resets it. While held, Increase fails at once with
+resets it. A refusal for memory always holds for 15 seconds, so freed memory is
+soon used again. While held, Increase fails at once with
 `creates held for <d> after a refusal: <cause>`, where `<d>` is what remains
-of the hold and `<cause>` is the refusal that started it: an `admit_command`
-refusal (`admission refused for <name>: ...`), a lock wait that timed out, or
+of the hold and `<cause>` is the refusal that started it: a memory or
+`admit_command` refusal (`admission refused for <name>: ...`), a lock wait that timed out, or
 a pool with no free device.
+
+### Memory limits
+
+`memory_budget_mib` lets several runner entries and scale sets, in any number of
+plugin processes, share one limit. A budget belongs to a partition. Under
+`lock_file`, the plugin adds up the configured memory plus `memory_overhead_mib`
+of every active VM in the partition or below it, whoever started it, and refuses
+an instance that would pass the budget. A VM with no partition is in `/machine`.
+To cap a group within the total, give it a partition of its own:
+
+```toml
+[runners.autoscaler.plugin_config]
+  memory_mib = 4096
+  resource_partition = "/machine/ci/forks"
+  lock_file = "/run/ci/admission.lock"
+  reserved_host_memory_mib = 4096
+
+  [runners.autoscaler.plugin_config.memory_budget_mib]
+    "/machine/ci" = 32768
+    "/machine/ci/forks" = 16384
+```
+
+An entry in `/machine/ci` names only that budget, and its VMs do not count toward
+the one for `/machine/ci/forks`.
+
+- Give every entry on the host the same `lock_file` and `memory_overhead_mib`,
+  and the same figure for each partition that entries share. The VMs of an entry
+  without a budget are counted by the others, but nothing holds that entry back.
+- libvirt does not create partitions. Start the slice first, here
+  `machine-ci-forks.slice`. A `MemoryMax` on it, set above the budget, is a
+  backstop: the kernel kills inside the slice when it is reached.
+- `reserved_host_memory_mib` compares the host's `MemAvailable` with what the new
+  instance and the reserve need, after setting aside the memory that active VMs
+  anywhere on the host are configured with but have not touched. A VM whose
+  resident size libvirt does not report counts as untouched.
+- `admit_command` runs after both checks, under the same lock. Use it for what is
+  not memory, such as disk space.
+- Nothing is stored, so VMs that outlive a restart still count. There is no
+  queue: freed memory goes to whichever entry asks first, and a large instance
+  can wait behind small ones.
+- Init fails when one instance alone is over a budget. When libvirt or
+  `/proc/meminfo` cannot be read, the create fails with `memory check for <name>`,
+  not with a refusal.
 
 ### Guest network
 
