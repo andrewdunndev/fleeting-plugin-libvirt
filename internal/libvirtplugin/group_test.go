@@ -800,6 +800,19 @@ func TestConfigValidation(t *testing.T) {
 		{"max_size negative", func(c *Config) { c.MaxSize = -1 }, "max_size"},
 		{"negative", func(c *Config) { c.MemoryMiB = -1 }, "negative"},
 		{"admit without lock", func(c *Config) { c.AdmitCommand = "true" }, "lock_file"},
+		{"budget without lock", func(c *Config) { c.MemoryBudgetMiB = map[string]int{"/machine/ci": 8192} }, "memory_budget_mib requires lock_file"},
+		{"reserve without lock", func(c *Config) { c.ReservedHostMemoryMiB = 1 }, "reserved_host_memory_mib requires lock_file"},
+		{"budget of a partition below", func(c *Config) {
+			c.LockFile, c.MemoryBudgetMiB = "/run/lock", map[string]int{"/machine/ci": 8192, "/machine/ci/forks": 8192}
+		}, `"/machine/ci/forks", but instances start in /machine/ci`},
+		{"budget of a partition sharing a string prefix", func(c *Config) {
+			c.LockFile, c.MemoryBudgetMiB = "/run/lock", map[string]int{"/machine/c": 8192}
+		}, `"/machine/c", but`},
+		{"instance over budget by its overhead", func(c *Config) {
+			c.LockFile, c.MemoryBudgetMiB = "/run/lock", map[string]int{"/machine/ci": 5119}
+		}, "gives /machine/ci 5119 MiB, but one instance needs 5120 MiB"},
+		{"negative overhead", func(c *Config) { c.MemoryOverheadMiB = -1 }, "memory_overhead_mib"},
+		{"negative reserve", func(c *Config) { c.ReservedHostMemoryMiB = -1 }, "reserved_host_memory_mib"},
 		{"multiline title", func(c *Config) { c.Title = "a\nb" }, "title"},
 		{"relative partition", func(c *Config) { c.ResourcePartition = "machine/ci" }, "resource_partition"},
 		{"firmware unset", func(c *Config) { c.Firmware = "" }, "firmware is required"},

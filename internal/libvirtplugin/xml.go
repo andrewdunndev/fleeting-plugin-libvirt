@@ -231,6 +231,29 @@ func parseDomainMAC(s string) (string, error) {
 	return d.Devices.Interfaces[0].MAC.Address, nil
 }
 
+// domainMemory is what the memory check needs to know about a domain.
+type domainMemory struct {
+	Name      string
+	Partition string
+	MemoryMiB int
+}
+
+func parseDomainMemory(s string) (domainMemory, error) {
+	var d libvirtxml.Domain
+	if err := d.Unmarshal(s); err != nil {
+		return domainMemory{}, fmt.Errorf("parsing domain XML: %w", err)
+	}
+	// libvirt reports memory in KiB whatever unit the domain was defined with.
+	if d.Memory == nil || d.Memory.Unit != "KiB" {
+		return domainMemory{}, fmt.Errorf("domain %q reports no memory size in KiB", d.Name)
+	}
+	out := domainMemory{Name: d.Name, Partition: defaultPartition, MemoryMiB: int((d.Memory.Value + 1023) >> 10)}
+	if d.Resource != nil && d.Resource.Partition != "" {
+		out.Partition = d.Resource.Partition
+	}
+	return out, nil
+}
+
 // parseVolumeFormat returns target/format@type of a volume's XML.
 func parseVolumeFormat(s string) (string, error) {
 	var v libvirtxml.StorageVolume

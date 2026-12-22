@@ -21,9 +21,12 @@ const (
 	credentialPrefix = "ssh.authorized_keys."
 	defaultVCPU      = 2
 	defaultMemoryMiB = 4096
-	unboundedSize    = math.MaxInt32
-	firmwareBIOS     = "bios"
-	firmwareEFI      = "efi"
+	// defaultMemoryOverheadMiB is an estimate of what QEMU holds outside guest
+	// RAM, not a measurement.
+	defaultMemoryOverheadMiB = 1024
+	unboundedSize            = math.MaxInt32
+	firmwareBIOS             = "bios"
+	firmwareEFI              = "efi"
 	// minEFILibvirt is the first libvirt with the nvram format attribute, in
 	// the major*1000000 + minor*1000 + release form libvirt reports.
 	minEFILibvirt = 9002000
@@ -34,26 +37,29 @@ var prefixPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*-$`)
 // Config is the plugin_config table. Every key is a json tag so that
 // fleeting's json.Unmarshal into the InstanceGroup reaches it.
 type Config struct {
-	URI                string            `json:"uri"`
-	PoolName           string            `json:"pool_name"`
-	BaseVolumeName     string            `json:"base_volume_name"`
-	VCPUCount          int               `json:"vcpu_count"`
-	MemoryMiB          int               `json:"memory_mib"`
-	DiskSizeGiB        int               `json:"disk_size_gib"`
-	NamePrefix         string            `json:"name_prefix"`
-	Title              string            `json:"title"`
-	NetworkName        string            `json:"network_name"`
-	ResourcePartition  string            `json:"resource_partition"`
-	LockFile           string            `json:"lock_file"`
-	AdmitCommand       string            `json:"admit_command"`
-	MaxSize            int               `json:"max_size"`
-	Firmware           string            `json:"firmware"`
-	SecureBoot         bool              `json:"secure_boot"`
-	NVRAMTemplate      string            `json:"nvram_template"`
-	TPM                bool              `json:"tpm"`
-	PCIDevices         []string          `json:"pci_devices"`
-	NWFilter           string            `json:"nwfilter"`
-	NWFilterParameters map[string]string `json:"nwfilter_parameters"`
+	URI                   string            `json:"uri"`
+	PoolName              string            `json:"pool_name"`
+	BaseVolumeName        string            `json:"base_volume_name"`
+	VCPUCount             int               `json:"vcpu_count"`
+	MemoryMiB             int               `json:"memory_mib"`
+	DiskSizeGiB           int               `json:"disk_size_gib"`
+	NamePrefix            string            `json:"name_prefix"`
+	Title                 string            `json:"title"`
+	NetworkName           string            `json:"network_name"`
+	ResourcePartition     string            `json:"resource_partition"`
+	LockFile              string            `json:"lock_file"`
+	AdmitCommand          string            `json:"admit_command"`
+	MemoryBudgetMiB       map[string]int    `json:"memory_budget_mib"`
+	MemoryOverheadMiB     int               `json:"memory_overhead_mib"`
+	ReservedHostMemoryMiB int               `json:"reserved_host_memory_mib"`
+	MaxSize               int               `json:"max_size"`
+	Firmware              string            `json:"firmware"`
+	SecureBoot            bool              `json:"secure_boot"`
+	NVRAMTemplate         string            `json:"nvram_template"`
+	TPM                   bool              `json:"tpm"`
+	PCIDevices            []string          `json:"pci_devices"`
+	NWFilter              string            `json:"nwfilter"`
+	NWFilterParameters    map[string]string `json:"nwfilter_parameters"`
 }
 
 // UnmarshalJSON decodes strictly but defers the error to Init, so a bad key
@@ -103,6 +109,8 @@ func (c *Config) normalize() error {
 		return errors.New("plugin_config.max_size must not be negative; leave it unset for no limit")
 	case c.VCPUCount < 0 || c.MemoryMiB < 0 || c.DiskSizeGiB < 0:
 		return errors.New("plugin_config vcpu_count, memory_mib and disk_size_gib must not be negative")
+	case c.MemoryOverheadMiB < 0 || c.ReservedHostMemoryMiB < 0:
+		return errors.New("plugin_config memory_overhead_mib and reserved_host_memory_mib must not be negative")
 	case c.Firmware == "":
 		return errors.New("plugin_config.firmware is required: set \"efi\" for a UEFI base volume or \"bios\" for a legacy one; the guest does not boot under the wrong firmware")
 	case c.Firmware != firmwareBIOS && c.Firmware != firmwareEFI:
@@ -123,6 +131,9 @@ func (c *Config) normalize() error {
 		return errors.New("plugin_config.title must be a single line")
 	case c.ResourcePartition != "" && !strings.HasPrefix(c.ResourcePartition, "/"):
 		return fmt.Errorf("plugin_config.resource_partition %q must be an absolute cgroup path such as /machine/ci", c.ResourcePartition)
+	}
+	if err := c.normalizeMemory(); err != nil {
+		return err
 	}
 	return c.normalizePCI()
 }

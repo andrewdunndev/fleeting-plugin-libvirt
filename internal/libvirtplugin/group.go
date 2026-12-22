@@ -50,8 +50,8 @@ type InstanceGroup struct {
 	reserved map[string]struct{}
 	// groupPeers maps each pool address to the members of its IOMMU group.
 	groupPeers map[string][]string
-	// A refusal closes creates until holdUntil; each consecutive refusal
-	// doubles the window. held is the refusal that opened it.
+	// A refusal closes creates until holdUntil; each consecutive refusal but
+	// one for memory doubles the window. held is the refusal that opened it.
 	holdUntil time.Time
 	holdSteps int
 	held      error
@@ -159,7 +159,9 @@ func (g *InstanceGroup) isInflight(name string) bool {
 
 // After a refusal Increase answers from the last refusal, without running
 // admit_command, for refusalBackoff doubling per consecutive refusal up to
-// refusalBackoffMax. A successful create resets it.
+// refusalBackoffMax. A successful create resets it. A refusal for memory holds
+// for refusalBackoff only and does not count, since waiting for memory is
+// normal and a long hold would leave freed memory idle.
 var (
 	refusalBackoff    = 15 * time.Second
 	refusalBackoffMax = 5 * time.Minute
@@ -261,11 +263,13 @@ func (g *InstanceGroup) holdRefusals(err error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	d := refusalBackoff
-	for i := 0; i < g.holdSteps && d < refusalBackoffMax; i++ {
-		d *= 2
+	if !errors.Is(err, errNoMemory) {
+		for i := 0; i < g.holdSteps && d < refusalBackoffMax; i++ {
+			d *= 2
+		}
+		d = min(d, refusalBackoffMax)
+		g.holdSteps++
 	}
-	d = min(d, refusalBackoffMax)
-	g.holdSteps++
 	g.holdUntil = time.Now().Add(d)
 	g.held = err
 }
@@ -298,6 +302,11 @@ func (g *InstanceGroup) createOne(ctx context.Context, tried map[string]bool) er
 			return err
 		}
 		defer unlock()
+	}
+	if len(g.MemoryBudgetMiB) > 0 || g.ReservedHostMemoryMiB > 0 {
+		if err := g.admitMemory(ctx, name); err != nil {
+			return err
+		}
 	}
 	if g.AdmitCommand != "" {
 		if err := g.admit(ctx, name); err != nil {

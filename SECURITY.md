@@ -22,8 +22,8 @@ disclosure date within thirty days. Please do not open a public issue first.
 - Destroying or deleting a domain or volume that the plugin did not create under
   its `name_prefix`.
 - Leaking the generated private key through logs, errors or the domain XML.
-- Starting a VM without taking `lock_file` or running `admit_command` when they
-  are configured.
+- Starting a VM without taking `lock_file`, checking the memory limits or
+  running `admit_command` when they are configured.
 - Command execution beyond `admit_command` as the operator wrote it.
 
 ## Out of scope

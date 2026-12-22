@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"runtime"
 	"slices"
@@ -226,6 +227,19 @@ func TestAddressesOfMACIgnoresOtherInterfaces(t *testing.T) {
 	}
 	if got := addressesOfMAC(ifaces, ""); len(got) != 0 {
 		t.Fatalf("empty MAC matched %v", got)
+	}
+}
+
+func TestResidentOfReadsRSSAndLeavesOutDomainsWithoutIt(t *testing.T) {
+	param := func(field string, kib uint64) libvirt.TypedParam {
+		return libvirt.TypedParam{Field: field, Value: libvirt.TypedParamValue{D: 4, I: kib}}
+	}
+	got := residentOf([]libvirt.DomainStatsRecord{
+		{Dom: libvirt.Domain{Name: "a"}, Params: []libvirt.TypedParam{param("balloon.current", 4096), param("balloon.rss", 1024)}},
+		{Dom: libvirt.Domain{Name: "b"}, Params: []libvirt.TypedParam{param("balloon.current", 4096)}},
+	})
+	if want := map[string]uint64{"a": 1024}; !maps.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }
 

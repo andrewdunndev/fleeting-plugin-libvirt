@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -55,6 +58,9 @@ type fakeClient struct {
 	nodeReads   []string
 	activeReads int
 	activeErr   error
+	// resident answers ResidentMemory, in KiB by domain name.
+	resident    map[string]uint64
+	residentErr error
 	// createHook runs inside a domain start with the domain XML and decides
 	// whether it fails.
 	createHook func(xml string) error
@@ -283,11 +289,27 @@ func (f *fakeClient) ActiveDomainsXML(context.Context) ([]string, error) {
 	var out []string
 	for _, d := range f.domains {
 		if d.running {
-			out = append(out, d.xml)
+			out = append(out, kibMemory(d.xml))
 		}
 	}
 	sort.Strings(out)
 	return out, f.activeErr
+}
+
+// kibMemory reports <memory> the way libvirt does, in KiB.
+func kibMemory(xml string) string {
+	return mibMemory.ReplaceAllStringFunc(xml, func(m string) string {
+		n, _ := strconv.Atoi(mibMemory.FindStringSubmatch(m)[1])
+		return fmt.Sprintf(`<memory unit="KiB">%d</memory>`, n<<10)
+	})
+}
+
+var mibMemory = regexp.MustCompile(`<memory unit="MiB">(\d+)</memory>`)
+
+func (f *fakeClient) ResidentMemory(context.Context) (map[string]uint64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return maps.Clone(f.resident), f.residentErr
 }
 
 func (f *fakeClient) NWFilterExists(_ context.Context, name string) error {

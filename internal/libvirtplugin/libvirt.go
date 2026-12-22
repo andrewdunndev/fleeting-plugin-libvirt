@@ -480,6 +480,34 @@ func (c *libvirtClient) ActiveDomainsXML(ctx context.Context) (_ []string, err e
 	return out, nil
 }
 
+// ResidentMemory leaves out a domain that is busy with another libvirt job
+// rather than wait for it under the caller's lock.
+func (c *libvirtClient) ResidentMemory(ctx context.Context) (_ map[string]uint64, err error) {
+	l, done, err := c.conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done(&err)
+	stats, err := l.ConnectGetAllDomainStats(nil, uint32(libvirt.DomainStatsBalloon),
+		uint32(libvirt.ConnectGetAllDomainsStatsActive|libvirt.ConnectGetAllDomainsStatsNowait))
+	if err != nil {
+		return nil, err
+	}
+	return residentOf(stats), nil
+}
+
+func residentOf(stats []libvirt.DomainStatsRecord) map[string]uint64 {
+	out := map[string]uint64{}
+	for _, s := range stats {
+		for _, p := range s.Params {
+			if kib, ok := p.Value.I.(uint64); ok && p.Field == libvirt.DomainStatsBalloonRss {
+				out[s.Dom.Name] = kib
+			}
+		}
+	}
+	return out
+}
+
 func (c *libvirtClient) NWFilterExists(ctx context.Context, name string) (err error) {
 	l, done, err := c.conn(ctx)
 	if err != nil {

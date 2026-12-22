@@ -63,6 +63,9 @@ type Client interface {
 	// ActiveDomainsXML returns the XML of every active domain on the
 	// connection, whoever owns it.
 	ActiveDomainsXML(ctx context.Context) ([]string, error)
+	// ResidentMemory returns the resident size in KiB of each active domain by
+	// name. A domain whose size libvirt cannot tell is absent.
+	ResidentMemory(ctx context.Context) (map[string]uint64, error)
 	// DomainCaps returns the connection's domain capabilities for virt type kvm
 	// and the given machine type, empty for libvirt's default.
 	DomainCaps(ctx context.Context, machine string) (DomainCaps, error)
