@@ -67,8 +67,7 @@ test:
 libvirtd:
   extends: test
   script:
-    - apt-get update -qq
-    - apt-get install -qqy --no-install-recommends libvirt-daemon
+    - dnf install -y --setopt=install_weak_deps=False libvirt-daemon
     - FLEETING_LIBVIRT_LIBVIRTD=/usr/sbin/libvirtd go test -race -count=1 -timeout 5m -run TestRedialAcrossLibvirtdRestart -v ./internal/libvirtplugin
 
 # Pushes the plugin as a fleeting-artifact OCI image to this project's

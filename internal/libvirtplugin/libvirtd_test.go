@@ -83,12 +83,15 @@ func TestRedialAcrossLibvirtdRestart(t *testing.T) {
 	if bin == "" {
 		t.Skip("FLEETING_LIBVIRT_LIBVIRTD is not set")
 	}
-	proxy := startLibvirtd(t, bin)
 	backend := startLibvirtd(t, bin)
+	// libvirtd refuses a client's URI that names a transport, but opens its own
+	// default when the client names none, so the proxy reaches the backend that
+	// way.
+	t.Setenv("LIBVIRT_DEFAULT_URI", "test+unix:///default?socket="+url.QueryEscape(backend.sock))
+	proxy := startLibvirtd(t, bin)
 
 	base := runtime.NumGoroutine()
-	cl, err := dialLibvirt("test:///default?socket=" + url.QueryEscape(proxy.sock) +
-		"&name=" + url.QueryEscape("test+unix:///default?socket="+backend.sock))
+	cl, err := dialLibvirt("?socket=" + url.QueryEscape(proxy.sock))
 	if err != nil {
 		t.Fatal(err)
 	}
