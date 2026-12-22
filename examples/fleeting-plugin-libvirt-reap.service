@@ -1,0 +1,22 @@
+[Unit]
+Description=Remove libvirt VMs whose runner daemon is gone
+Documentation=https://gitlab.com/dunn.dev/fleeting-plugin-libvirt
+
+[Service]
+Type=oneshot
+# The path fleeting installs a release to; set the version you run.
+ExecStart=/usr/local/lib/fleeting/plugins/registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt/0.3.0/plugin reap
+# A run that hangs on libvirt would keep the timer from starting another.
+TimeoutStartSec=10min
+
+# Nothing here may hide /proc: the reaper reads the daemons' entries there.
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources

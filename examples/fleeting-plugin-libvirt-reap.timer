@@ -1,0 +1,10 @@
+[Unit]
+Description=Remove libvirt VMs whose runner daemon is gone, every five minutes
+
+[Timer]
+OnCalendar=*:0/5
+# The default lets a run start a minute late.
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
