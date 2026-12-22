@@ -81,7 +81,7 @@ release-oci:
   variables:
     GOFLAGS: ""
     CGO_ENABLED: "0"
-    FLEETING_ARTIFACT: gitlab.com/gitlab-org/fleeting/fleeting-artifact/cmd/fleeting-artifact@1b7c6957ad1d0f5d90b3e8f2d416212fd55238b5
+    FLEETING_ARTIFACT: gitlab.com/gitlab-org/fleeting/fleeting-artifact/cmd/fleeting-artifact@cecebe5a9c5c26608b38cbd6bd00984b261ada9b
   script:
     - |
       for arch in amd64; do
