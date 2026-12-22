@@ -231,12 +231,11 @@ its daemon dies. Choose `reap_after` by what can still be running then:
   and nothing renews the lease meanwhile.
 
 The 30 minutes assume that a job starts within 30 minutes of the VM being handed
-out, or never. forgehand enforces that itself only while it runs: `listen_timeout`
-plus `idle_timeout`, 8 minutes by default. GitHub may still give a job to an idle
-runner whose daemon is dead, so the guest's runner start script must stop a
-listener that has started no job by `idle_timeout` plus a margin. Without that, a
-job that starts late can be cut off by the reaper. If you raise those timeouts,
-raise `reap_after` with them.
+out, or never. forgehand's start script sees to that from v0.3.0 on, daemon or no
+daemon: it stops a runner that has started no job within `listen_timeout` plus
+`idle_timeout` plus 5 minutes, 13 minutes by default. An older forgehand leaves
+such a runner listening, and a job that starts late can be cut off by the reaper.
+If you raise those timeouts, raise `reap_after` with them.
 
 What it does not cover:
 
