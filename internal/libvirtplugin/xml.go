@@ -29,6 +29,7 @@ type domainSpec struct {
 	TPM            bool
 	PCIAddress     string // lower-case PCI address of the hostdev; empty adds none
 	AuthorizedKey  string
+	LeaseXML       string // empty adds no lease
 }
 
 // instanceMeta is the plugin's own element in domain metadata, how a domain
@@ -50,7 +51,7 @@ func domainXML(s domainSpec) (string, error) {
 		Type:       "kvm",
 		Name:       s.Name,
 		Title:      s.Title,
-		Metadata:   &libvirtxml.DomainMetadata{XML: string(meta)},
+		Metadata:   &libvirtxml.DomainMetadata{XML: string(meta) + s.LeaseXML},
 		Memory:     &libvirtxml.DomainMemory{Unit: "MiB", Value: uint(s.MemoryMiB)},
 		VCPU:       &libvirtxml.DomainVCPU{Value: uint(s.VCPU)},
 		OS:         &libvirtxml.DomainOS{Type: &libvirtxml.DomainOSType{Type: "hvm"}},
@@ -211,10 +212,12 @@ func parseDomainXML(s string) (DomainInfo, error) {
 		var m struct {
 			Instance instanceMeta `xml:"urn:fleeting-plugin-libvirt:v1 instance"`
 		}
-		if err := xml.Unmarshal([]byte("<metadata>"+d.Metadata.XML+"</metadata>"), &m); err != nil {
-			return DomainInfo{}, fmt.Errorf("parsing domain metadata: %w", err)
+		doc := []byte("<metadata>" + d.Metadata.XML + "</metadata>")
+		if err := xml.Unmarshal(doc, &m); err != nil {
+			return DomainInfo{}, fmt.Errorf("parsing the metadata of domain %s: %w", d.Name, err)
 		}
 		info.Prefix = m.Instance.Prefix
+		info.Lease, info.LeaseErr = parseLease(doc)
 	}
 	return info, nil
 }
@@ -229,6 +232,29 @@ func parseDomainMAC(s string) (string, error) {
 		return "", nil
 	}
 	return d.Devices.Interfaces[0].MAC.Address, nil
+}
+
+// domainMemory is what the memory check needs to know about a domain.
+type domainMemory struct {
+	Name      string
+	Partition string
+	MemoryMiB int
+}
+
+func parseDomainMemory(s string) (domainMemory, error) {
+	var d libvirtxml.Domain
+	if err := d.Unmarshal(s); err != nil {
+		return domainMemory{}, fmt.Errorf("parsing domain XML: %w", err)
+	}
+	// libvirt reports memory in KiB whatever unit the domain was defined with.
+	if d.Memory == nil || d.Memory.Unit != "KiB" {
+		return domainMemory{}, fmt.Errorf("domain %q reports no memory size in KiB", d.Name)
+	}
+	out := domainMemory{Name: d.Name, Partition: defaultPartition, MemoryMiB: int((d.Memory.Value + 1023) >> 10)}
+	if d.Resource != nil && d.Resource.Partition != "" {
+		out.Partition = d.Resource.Partition
+	}
+	return out, nil
 }
 
 // parseVolumeFormat returns target/format@type of a volume's XML.

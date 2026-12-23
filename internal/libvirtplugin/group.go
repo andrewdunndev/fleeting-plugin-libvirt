@@ -43,6 +43,8 @@ type InstanceGroup struct {
 	privatePEM []byte
 	authorized string
 	credential string
+	// daemon is set with reap_after.
+	daemon daemon
 
 	mu       sync.Mutex
 	inflight map[string]struct{}
@@ -50,8 +52,8 @@ type InstanceGroup struct {
 	reserved map[string]struct{}
 	// groupPeers maps each pool address to the members of its IOMMU group.
 	groupPeers map[string][]string
-	// A refusal closes creates until holdUntil; each consecutive refusal
-	// doubles the window. held is the refusal that opened it.
+	// A refusal closes creates until holdUntil; each consecutive refusal but
+	// one for memory doubles the window. held is the refusal that opened it.
 	holdUntil time.Time
 	holdSteps int
 	held      error
@@ -70,6 +72,13 @@ func (g *InstanceGroup) Init(ctx context.Context, log hclog.Logger, settings pro
 	g.settings = settings
 	g.inflight = map[string]struct{}{}
 	g.reserved = map[string]struct{}{}
+	if g.reapAfter > 0 {
+		d, err := findDaemon(os.Getppid())
+		if err != nil {
+			return provider.ProviderInfo{}, fmt.Errorf("plugin_config.reap_after: identifying the daemon that started the plugin: %w; it must run in the plugin's PID namespace with /proc readable, or unset reap_after", err)
+		}
+		g.daemon = d
+	}
 
 	if !settings.UseStaticCredentials {
 		priv, pub, err := generateKey()
@@ -159,7 +168,9 @@ func (g *InstanceGroup) isInflight(name string) bool {
 
 // After a refusal Increase answers from the last refusal, without running
 // admit_command, for refusalBackoff doubling per consecutive refusal up to
-// refusalBackoffMax. A successful create resets it.
+// refusalBackoffMax. A successful create resets it. A refusal for memory holds
+// for refusalBackoff only and does not count, since waiting for memory is
+// normal and a long hold would leave freed memory idle.
 var (
 	refusalBackoff    = 15 * time.Second
 	refusalBackoffMax = 5 * time.Minute
@@ -180,7 +191,8 @@ func (g *InstanceGroup) newName() (string, error) {
 
 // Update reports our domains only, all as Running: Decrease is the only path
 // that removes an instance, and it is reached when a failing Heartbeat is
-// consulted. Our volumes with no domain and no create in flight are deleted
+// consulted. The exception is an instance whose lease ran out under an earlier
+// daemon, see keepLease. Our volumes with no domain and no create in flight are deleted
 // here, best effort.
 func (g *InstanceGroup) Update(ctx context.Context, fn func(instance string, state provider.State)) error {
 	vols, err := g.client.ListVolumes(ctx, g.PoolName)
@@ -205,7 +217,13 @@ func (g *InstanceGroup) Update(ctx context.Context, fn func(instance string, sta
 			continue
 		}
 		seen[d.Name] = true
-		fn(d.Name, provider.StateRunning)
+		state, err := g.keepLease(ctx, d)
+		if err != nil {
+			return err
+		}
+		if state != "" {
+			fn(d.Name, state)
+		}
 	}
 	for _, v := range settled {
 		if seen[domainOfVolume(v)] {
@@ -261,11 +279,13 @@ func (g *InstanceGroup) holdRefusals(err error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	d := refusalBackoff
-	for i := 0; i < g.holdSteps && d < refusalBackoffMax; i++ {
-		d *= 2
+	if !errors.Is(err, errNoMemory) {
+		for i := 0; i < g.holdSteps && d < refusalBackoffMax; i++ {
+			d *= 2
+		}
+		d = min(d, refusalBackoffMax)
+		g.holdSteps++
 	}
-	d = min(d, refusalBackoffMax)
-	g.holdSteps++
 	g.holdUntil = time.Now().Add(d)
 	g.held = err
 }
@@ -299,6 +319,11 @@ func (g *InstanceGroup) createOne(ctx context.Context, tried map[string]bool) er
 		}
 		defer unlock()
 	}
+	if len(g.MemoryBudgetMiB) > 0 || g.ReservedHostMemoryMiB > 0 {
+		if err := g.admitMemory(ctx, name); err != nil {
+			return err
+		}
+	}
 	if g.AdmitCommand != "" {
 		if err := g.admit(ctx, name); err != nil {
 			return err
@@ -322,6 +347,10 @@ func (g *InstanceGroup) createOne(ctx context.Context, tried map[string]bool) er
 	if err != nil {
 		return err
 	}
+	lease, err := g.leaseXML()
+	if err != nil {
+		return fmt.Errorf("lease for %s: %w", name, err)
+	}
 	path, err := g.client.CreateVolume(ctx, g.PoolName, name, volXML)
 	if err != nil {
 		return fmt.Errorf("creating volume %s: %w", name, err)
@@ -333,6 +362,7 @@ func (g *InstanceGroup) createOne(ctx context.Context, tried map[string]bool) er
 		NWFilter: g.NWFilter, NWFilterParams: g.NWFilterParameters,
 		VCPU: g.VCPUCount, MemoryMiB: g.MemoryMiB,
 		Firmware: g.Firmware, SecureBoot: g.SecureBoot, TPM: g.TPM,
+		LeaseXML: lease,
 	}
 	if g.NVRAMTemplate != "" {
 		tmpl, err := g.client.BaseVolume(ctx, g.PoolName, g.NVRAMTemplate)
@@ -676,6 +706,11 @@ func (g *InstanceGroup) Heartbeat(ctx context.Context, instance string) error {
 	}
 	if err := g.dialSSH(ctx, addr); err != nil {
 		return fmt.Errorf("%w: %v", provider.ErrInstanceUnhealthy, err)
+	}
+	if g.reapAfter > 0 {
+		if err := g.renewLease(ctx, instance); err != nil {
+			return fmt.Errorf("%w: renewing its lease: %v", provider.ErrInstanceUnhealthy, err)
+		}
 	}
 	return nil
 }

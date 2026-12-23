@@ -21,6 +21,10 @@ type DomainInfo struct {
 	// Prefix comes from the plugin's metadata namespace and is
 	// empty for domains that do not carry it.
 	Prefix string
+	// Lease is nil for a domain without one, and for one whose lease cannot
+	// be read, which LeaseErr then explains.
+	Lease    *vmLease
+	LeaseErr error
 }
 
 // DomainCaps is the part of libvirt's domain capabilities the plugin checks.
@@ -49,6 +53,9 @@ type Client interface {
 	// CreateDomain defines and starts a transient domain.
 	CreateDomain(ctx context.Context, xml string) error
 	DestroyDomain(ctx context.Context, name string) error
+	// SetLease replaces the lease element in a running domain's metadata; an
+	// empty xml removes it.
+	SetLease(ctx context.Context, name, xml string) error
 	// ListDomains returns the domains whose name starts with namePrefix.
 	ListDomains(ctx context.Context, namePrefix string) ([]DomainInfo, error)
 	DomainRunning(ctx context.Context, name string) (bool, error)
@@ -63,6 +70,9 @@ type Client interface {
 	// ActiveDomainsXML returns the XML of every active domain on the
 	// connection, whoever owns it.
 	ActiveDomainsXML(ctx context.Context) ([]string, error)
+	// ResidentMemory returns the resident size in KiB of each active domain by
+	// name. A domain whose size libvirt cannot tell is absent.
+	ResidentMemory(ctx context.Context) (map[string]uint64, error)
 	// DomainCaps returns the connection's domain capabilities for virt type kvm
 	// and the given machine type, empty for libvirt's default.
 	DomainCaps(ctx context.Context, machine string) (DomainCaps, error)

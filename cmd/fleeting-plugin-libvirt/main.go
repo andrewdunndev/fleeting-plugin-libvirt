@@ -1,6 +1,9 @@
 package main
 
 import (
+	"context"
+	"fmt"
+	"os"
 	"os/signal"
 	"syscall"
 
@@ -15,5 +18,12 @@ import (
 func init() { signal.Ignore(syscall.SIGQUIT) }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "reap" {
+		if err := libvirtplugin.Reap(context.Background(), os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	plugin.Main(&libvirtplugin.InstanceGroup{}, plugin.VersionInfo{Name: "fleeting-plugin-libvirt"})
 }

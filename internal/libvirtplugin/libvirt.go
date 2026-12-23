@@ -280,6 +280,28 @@ func (c *libvirtClient) DestroyDomain(ctx context.Context, name string) (err err
 	return err
 }
 
+func (c *libvirtClient) SetLease(ctx context.Context, name, xml string) (err error) {
+	l, done, err := c.conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer done(&err)
+	d, err := lookupDomain(l, name)
+	if err != nil {
+		return err
+	}
+	var meta libvirt.OptString
+	if xml != "" {
+		meta = libvirt.OptString{xml}
+	}
+	err = l.DomainSetMetadata(d, int32(libvirt.DomainMetadataElement), meta,
+		libvirt.OptString{"lease"}, libvirt.OptString{leaseNS}, libvirt.DomainAffectLive)
+	if hasCode(err, libvirt.ErrNoDomain, libvirt.ErrOperationInvalid) {
+		return fmt.Errorf("domain %q: %w", name, ErrNotFound)
+	}
+	return err
+}
+
 func (c *libvirtClient) ListDomains(ctx context.Context, namePrefix string) (_ []DomainInfo, err error) {
 	l, done, err := c.conn(ctx)
 	if err != nil {
@@ -478,6 +500,34 @@ func (c *libvirtClient) ActiveDomainsXML(ctx context.Context) (_ []string, err e
 		out = append(out, desc)
 	}
 	return out, nil
+}
+
+// ResidentMemory leaves out a domain that is busy with another libvirt job
+// rather than wait for it under the caller's lock.
+func (c *libvirtClient) ResidentMemory(ctx context.Context) (_ map[string]uint64, err error) {
+	l, done, err := c.conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done(&err)
+	stats, err := l.ConnectGetAllDomainStats(nil, uint32(libvirt.DomainStatsBalloon),
+		uint32(libvirt.ConnectGetAllDomainsStatsActive|libvirt.ConnectGetAllDomainsStatsNowait))
+	if err != nil {
+		return nil, err
+	}
+	return residentOf(stats), nil
+}
+
+func residentOf(stats []libvirt.DomainStatsRecord) map[string]uint64 {
+	out := map[string]uint64{}
+	for _, s := range stats {
+		for _, p := range s.Params {
+			if kib, ok := p.Value.I.(uint64); ok && p.Field == libvirt.DomainStatsBalloonRss {
+				out[s.Dom.Name] = kib
+			}
+		}
+	}
+	return out
 }
 
 func (c *libvirtClient) NWFilterExists(ctx context.Context, name string) (err error) {
