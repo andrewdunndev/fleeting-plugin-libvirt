@@ -23,7 +23,7 @@ Pull a release from this project's container registry with
 or build `./cmd/fleeting-plugin-libvirt` and put the binary on `PATH`.
 
 ```
-fleeting-artifact install registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.2
+fleeting-artifact install registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.3
 ```
 
 Set `FLEETING_PLUGIN_PATH` to the same directory when you install and when you run, or set `plugin` to a binary path.
@@ -44,7 +44,7 @@ Set `FLEETING_PLUGIN_PATH` to the same directory when you install and when you r
 cosign verify \
   --key https://gitlab.com/dunn.dev/pipeline/-/raw/main/containers/estate.pub \
   --insecure-ignore-tlog=true \
-  registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.2.1
+  registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.3.0
 ```
 
 The key signs releases from 0.2.1 on, without a transparency log entry. For 0.2.0 and earlier, use the command in that tag's README.
@@ -53,7 +53,7 @@ The key signs releases from 0.2.1 on, without a transparency log entry. For 0.2.
 
 ```toml
 [runners.autoscaler]
-  plugin = "registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.2"
+  plugin = "registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.3"
   capacity_per_instance = 1
   max_use_count = 1
 
@@ -88,7 +88,7 @@ private_key_path = "/run/credentials/forgehand.service/app.pem"
 dir = "/opt/actions-runner"
 
 [scalesets.autoscaler]
-plugin = "registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.2"
+plugin = "registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.3"
 max_instances = 4
 
 [scalesets.autoscaler.plugin_config]
@@ -131,7 +131,7 @@ An unknown key fails Init and names the key.
 | `lock_file` | none | held across the memory checks, admission, volume creation and start of each instance; waiting longer than five minutes for it refuses that Increase. Use a directory that is not sticky and world-writable (for example under `/run`), shared by every account that runs the plugin |
 | `admit_command` | none | run with `/bin/sh -c` under the lock; non-zero refuses that instance, and it is killed with its children after two minutes. Requires `lock_file` |
 | `memory_budget_mib` | none | map of cgroup partition to MiB: the most memory the VMs in that partition and below it may be configured with, overhead included. Names only `resource_partition` and partitions above it. Requires `lock_file`; see Memory limits |
-| `memory_overhead_mib` | 1024 | what each VM is charged against a budget on top of its memory, for QEMU itself; 0 means the default. An estimate, not a measurement |
+| `memory_overhead_mib` | 1024 | what each VM is charged against a budget on top of its memory, for QEMU itself and the page cache of its disk; 0 means the default. In a lab, VMs of 768 MiB took 867 MiB more each, all but 26 MiB of it page cache the host can reclaim |
 | `reserved_host_memory_mib` | 0 (off) | host memory to keep available after the new instance and every running VM have touched all of theirs. Requires `lock_file`; see Memory limits |
 | `reap_after` | none | duration such as `"2h30m"`, at least `5m`: leases each VM to the daemon that started the plugin, so that `reap` can remove it once that daemon is gone and the lease has run out. Unset, a VM has no lease and is never reaped. Needs `/proc`; see Leftover VMs |
 
