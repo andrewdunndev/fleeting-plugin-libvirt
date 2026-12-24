@@ -44,6 +44,13 @@ else
   fi
 fi
 
+# libvirt makes a cgroup for each VM, which the kernel refuses below a cgroup
+# that holds processes, as the container's root does.
+mkdir /sys/fs/cgroup/job
+while read -r pid; do
+  echo "$pid" >/sys/fs/cgroup/job/cgroup.procs || true # it may have exited
+done </sys/fs/cgroup/cgroup.procs
+
 virtlogd --daemon
 LIBVIRT_LOG_OUTPUTS="3:file:$logs/libvirtd.log" libvirtd --daemon
 export LIBVIRT_DEFAULT_URI=qemu:///system
@@ -60,7 +67,7 @@ virsh net-create /dev/stdin <<'XML'
 XML
 
 FLEETING_LIBVIRT_BASE_VOLUME=$image \
-  go test -count=1 -timeout 12m -run '^TestProvisioning$' -v ./cmd/fleeting-plugin-libvirt
+  go test -count=1 -timeout 5m -run '^TestProvisioning$' -v ./cmd/fleeting-plugin-libvirt
 
 # go test also passes when the test skips or no longer exists. QEMU leaves one
 # log for each VM it started.
