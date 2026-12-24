@@ -236,6 +236,16 @@ func TestCreateErrorsSayWhatToDo(t *testing.T) {
 	}
 }
 
+// A session URI does not reach the user's own libvirt without a socket, so no
+// URI error may offer one.
+func TestURIErrorsDoNotOfferSession(t *testing.T) {
+	for _, uri := range []string{"qemu+ssh://host/system", "qemu://["} {
+		if err := checkLocalURI(uri); err == nil || strings.Contains(err.Error(), "qemu:///session") {
+			t.Errorf("checkLocalURI(%q) = %v, want an error without qemu:///session", uri, err)
+		}
+	}
+}
+
 func TestIncreaseWritesIdentityAndSizing(t *testing.T) {
 	c := baseConfig()
 	c.DiskSizeGiB = 40

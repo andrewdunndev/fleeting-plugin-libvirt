@@ -20,7 +20,7 @@ To update the image, never overwrite the volume while VMs run: their disks are b
 
 ### Log in as another user
 
-systemd writes the key for `root` only. For another user, put a unit like this in the image. It is for `username = "runner"`; replace `runner` everywhere for another name. Save it as `/etc/systemd/system/ssh-key-runner.service`:
+systemd writes the key for `root` only. For another user, put a unit like this in the image. It is for `username = "runner"`; replace `runner` everywhere for another name. This unit needs systemd 254 or newer. Save it as `/etc/systemd/system/ssh-key-runner.service`:
 
 ```ini
 [Unit]
@@ -55,13 +55,13 @@ Without a change to the SELinux policy, the way around it is a systemd user serv
 ## What the plugin deletes
 
 - It deletes only VMs and volumes that it made under its own `name_prefix`. It recognizes a VM by a mark in libvirt's metadata, and a volume by its name, `<prefix><tag>-<id>`, where the tag is computed from the prefix.
-- It deletes nothing when it starts or stops. While it runs, it deletes its volumes that no longer have a VM.
+- It deletes nothing when it starts or stops. While it runs, it deletes its volumes that no longer have a VM. With `reap_after`, a runner that starts again keeps the VMs whose lease is still valid and deletes those whose lease ran out.
 - The runner decides when a VM goes. GitLab Runner removes a VM after its job. When it starts, it also removes the VMs that an earlier run left under the same `name_prefix`, unless you turn on its [state storage](https://docs.gitlab.com/runner/configuration/advanced-configuration/#the-runnersautoscalerstate_storage-section).
 - A VM that is stopped or paused still counts as running until the runner checks its health. forgehand does so, and GitLab Runner does with the feature flag `FF_USE_FLEETING_ACQUIRE_HEARTBEATS`. The check needs a running VM and an open SSH port.
 
 ## Keys, addresses and connections
 
-- **SSH key.** The plugin makes a new key each time it starts, and keeps it in memory. After a restart it cannot log in to VMs from before.
+- **SSH key.** Without `use_static_credentials`, the plugin makes a new key each time it starts, and keeps it in memory. After a restart it cannot log in to VMs from before.
 - **Address.** For up to two minutes, the plugin waits for the VM to have an address and an open SSH port. It asks the guest agent first, then libvirt's DHCP leases, and only for the VM's own network card. It prefers IPv4.
 - **libvirt restarts.** When the connection to libvirt drops, the plugin logs one warning and connects again on its next call. The call that failed is not repeated.
 
@@ -69,20 +69,9 @@ Without a change to the SELinux policy, the way around it is a systemd user serv
 
 A VM does not depend on the runner that asked for it. If the runner dies and does not come back, its VMs keep running. The `reap` command of the plugin deletes them, if you set `reap_after`:
 
-```mermaid
-flowchart LR
-  alive["Runner alive: it renews the lease of each VM"]
-  left["Runner dead: the VM runs on"]
-  check{"reap: is the runner gone?"}
-  gone["VM and its volumes deleted"]
-  kept["VM kept"]
-  alive -->|"runner dies"| left
-  left -->|"lease runs out"| check
-  check -->|"yes"| gone
-  check -->|"no, or cannot tell"| kept
-```
+![Every five minutes reap checks each VM and removes it only when its lease has run out and its daemon is gone; every other VM is kept.](../diagrams/reap.svg)
 
-`reap` deletes a VM only when two things are true: its lease ran out more than a minute ago, and the runner that held it no longer exists.
+`reap` waits one more minute after a lease has run out. It never removes a VM without a lease, such as one made while `reap_after` was unset.
 
 A lease is a note on the VM that says which process it belongs to and until when. `reap_after` is its length. While the timer below runs, a leftover VM is gone at most `reap_after` plus six minutes after its runner died.
 
@@ -91,13 +80,13 @@ A lease is a note on the VM that says which process it belongs to and until when
 - **GitLab Runner:** `"15m"`. It cannot take up a job again after a restart, so the job is lost anyway.
 - **forgehand:** your longest job plus 30 minutes, so `"6h30m"` at GitHub's default limit of 360 minutes. A forgehand job goes on without the daemon, and nothing renews the lease meanwhile. The 30 minutes cover the time until a job starts, for forgehand 0.3.0 or newer. If you raise its `listen_timeout` or `idle_timeout`, raise `reap_after` by as much. With an older forgehand, a job that starts late can be cut off.
 
-Add the key to `plugin_config` and restart the runner. A VM made without it has no lease, and `reap` never deletes it.
+Add the key to `plugin_config` and restart the runner.
 
 ### Install the timer
 
 One timer serves every runner entry and scale set on the server. It runs under an account of its own, as a user service because of [SELinux](#selinux-hosts). Do not use forgehand's account: if its user manager died, both would stop.
 
-Copy the plugin to where that account can read it. Replace `PLUGIN` with the path that `sudo -H gitlab-runner fleeting list` prints:
+Copy the plugin to where that account can read it. Replace `PLUGIN` with the path that `sudo -H gitlab-runner fleeting list` prints. With forgehand alone, `PLUGIN` is the `plugin` file of that version under its `FLEETING_PLUGIN_PATH`:
 
 ```sh
 sudo install -m 0755 PLUGIN /usr/local/bin/fleeting-plugin-libvirt

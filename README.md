@@ -8,19 +8,9 @@
 
 This plugin gives each [GitLab Runner](https://docs.gitlab.com/runner/) job its own virtual machine on your Linux server, and deletes the machine when the job is done. It works through libvirt, the usual VM manager on Linux, and through [fleeting](https://gitlab.com/gitlab-org/fleeting/fleeting), GitLab Runner's interface for creating machines on demand. [forgehand](https://gitlab.com/dunn.dev/forgehand), which runs GitHub Actions jobs, can use it too.
 
-```mermaid
-flowchart LR
-  runner["GitLab Runner with this plugin"]
-  libvirt["libvirt"]
-  base["Base image"]
-  vm["VM for one job"]
-  runner -->|"create, delete"| libvirt
-  libvirt -->|"starts"| vm
-  base -->|"shared, read only"| vm
-  runner -->|"runs the job over SSH"| vm
-```
+![Everything is on one host: the plugin asks libvirt for a VM whose disk is a copy-on-write layer over one shared base image, and the runner reaches that VM over SSH.](diagrams/one-host.svg)
 
-Everything here is on one server: a VM reads from the shared base image and writes to a small disk of its own, so it starts quickly and leaves the image unchanged.
+A VM starts quickly, because the base image is not copied.
 
 ## Is it for you
 
@@ -35,7 +25,7 @@ Yes, if you have a Linux server with KVM and want every job to start on a clean 
 
 - KVM: `/dev/kvm` exists.
 - libvirt with its QEMU driver, and the `virsh` command. The socket `/var/run/libvirt/libvirt-sock` must exist. If it does not, but `virsh` works, run `sudo systemctl enable --now virtproxyd.socket`.
-- GitLab Runner 16.11 or newer, installed from its [Linux package](https://docs.gitlab.com/runner/install/linux-repository/), so that it runs as a system service. The project tests with 19.7.0.
+- GitLab Runner 16.11 or newer, installed from its [Linux package](https://docs.gitlab.com/runner/install/linux-repository/), so that it runs as a system service.
 - 8 GiB of free memory for the setup below, which runs up to two VMs of 4 GiB.
 
 ## Set it up
@@ -49,7 +39,7 @@ sudo virsh pool-autostart ci
 sudo virsh pool-start ci
 
 curl -fLO https://download.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2
-echo "50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0  Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2" | sha256sum --check
+echo "50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0  Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2" | sha256sum --check &&
 sudo install -m 0644 Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2 /var/lib/libvirt/images/ci/
 sudo virsh pool-refresh ci
 ```
@@ -157,7 +147,7 @@ Start from forgehand's [example configuration](https://gitlab.com/dunn.dev/forge
 
 ## Upgrade
 
-`:0.3` means the newest 0.3 release. This installs it. The restart ends the jobs that are running:
+The version in `plugin` means the newest release of that minor version. This installs it. The restart ends the jobs that are running:
 
 ```sh
 sudo -H gitlab-runner fleeting install --upgrade
@@ -166,7 +156,7 @@ sudo gitlab-runner restart
 
 A new minor version, such as 0.4, may rename, change or remove a key. Read its [release notes](https://gitlab.com/dunn.dev/fleeting-plugin-libvirt/-/releases) before you change the version in `plugin`. A patch release never does this. If you use the [reaper](docs/operations.md#leftover-vms), copy the new plugin for it too.
 
-Releases from 0.2.1 on are signed. To check one with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
+Releases from 0.2.1 on are signed with the key below. For an older one, use the command in that tag's README. To check a release with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
 
 ```sh
 cosign verify \

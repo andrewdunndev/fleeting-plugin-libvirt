@@ -71,10 +71,11 @@ Each runner entry has its own `max_instances`, but nothing adds them up. If seve
 
 Before the first start, make two things that neither the plugin nor libvirt creates:
 
-- **The directory of `lock_file`.** `/run` is empty after each boot, so let systemd make `/run/ci`. Replace `root root` if the plugin runs as another user. Every account that runs the plugin must be able to read the file, and to create it when it is missing. Do not use a directory that everyone can write to, such as `/tmp`.
+- **The directory of `lock_file`.** `/run` is empty after each boot, so let systemd make `/run/ci` and the file in it. Every account that runs the plugin must be able to read the file. Do not use a directory that everyone can write to, such as `/tmp`.
 
   ```sh
-  echo 'd /run/ci 0755 root root -' | sudo tee /etc/tmpfiles.d/ci.conf
+  printf '%s\n' 'd /run/ci 0755 root root -' 'f /run/ci/admission.lock 0644 root root -' |
+    sudo tee /etc/tmpfiles.d/ci.conf
   sudo systemd-tmpfiles --create /etc/tmpfiles.d/ci.conf
   ```
 
