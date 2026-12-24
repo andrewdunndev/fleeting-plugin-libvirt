@@ -22,12 +22,18 @@ import (
 	"gitlab.com/gitlab-org/fleeting/fleeting/provider"
 )
 
-var (
+const (
 	connectWait  = 2 * time.Minute
 	pollInterval = time.Second
 	dialTimeout  = 5 * time.Second
+)
+
+var (
 	dialContext  = (&net.Dialer{}).DialContext
 	admitTimeout = 2 * time.Minute
+	// admitOutputWait bounds the wait for the output of admit_command once it
+	// has exited or been killed.
+	admitOutputWait = 5 * time.Second
 )
 
 // InstanceGroup implements fleeting's provider.InstanceGroup over libvirt.
@@ -171,10 +177,9 @@ func (g *InstanceGroup) isInflight(name string) bool {
 // refusalBackoffMax. A successful create resets it. A refusal for memory holds
 // for refusalBackoff only and does not count, since waiting for memory is
 // normal and a long hold would leave freed memory idle.
-var (
-	refusalBackoff    = 15 * time.Second
-	refusalBackoffMax = 5 * time.Minute
-)
+var refusalBackoff = 15 * time.Second
+
+const refusalBackoffMax = 5 * time.Minute
 
 var (
 	errAdmissionRefused = errors.New("admission refused")
@@ -516,9 +521,11 @@ func (g *InstanceGroup) admit(ctx context.Context, name string) error {
 		"FLEETING_LIBVIRT_MEMORY_MIB="+strconv.Itoa(g.MemoryMiB),
 		"FLEETING_LIBVIRT_VCPU_COUNT="+strconv.Itoa(g.VCPUCount),
 	)
-	cmd.WaitDelay = 5 * time.Second
+	cmd.WaitDelay = admitOutputWait
 	out, err := cmd.CombinedOutput()
-	if err == nil {
+	// ErrWaitDelay is a zero exit with a background process still holding the
+	// output.
+	if err == nil || errors.Is(err, exec.ErrWaitDelay) {
 		return nil
 	}
 	msg := strings.TrimSpace(string(out))

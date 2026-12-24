@@ -8,7 +8,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/hashicorp/go-hclog"
 	"gitlab.com/gitlab-org/fleeting/fleeting/provider"
@@ -160,6 +159,24 @@ func TestAllocatorSkipsDevicesHeldElsewhere(t *testing.T) {
 	}
 }
 
+// libvirt also passes a device through as an interface or as an NVMe disk.
+func TestAllocatorSkipsDeviceHeldAsInterfaceOrDisk(t *testing.T) {
+	for _, device := range []string{
+		`<interface type='hostdev' managed='yes'><mac address='52:54:00:00:00:01'/><source><address type='pci' domain='0x0000' bus='0x03' slot='0x00' function='0x0'/></source><address type='pci' domain='0x0000' bus='0x04' slot='0x00' function='0x0'/></interface>`,
+		`<disk type='nvme' device='disk'><driver name='qemu' type='raw'/><source type='pci' managed='yes' namespace='1'><address domain='0x0000' bus='0x03' slot='0x00' function='0x0'/></source><target dev='vda' bus='virtio'/><address type='pci' domain='0x0000' bus='0x04' slot='0x00' function='0x0'/></disk>`,
+	} {
+		f := pciHost()
+		g := startPool(t, f, devA, devB)
+		f.domains["lab"] = &fakeDomain{running: true, xml: "<domain type='kvm'><name>lab</name><devices>" + device + "</devices></domain>"}
+		if n, err := g.Increase(context.Background(), 1); n != 1 || err != nil {
+			t.Fatalf("n=%d err=%v", n, err)
+		}
+		if got := f.devicesOf(t); !slices.Equal(got, []string{devB}) {
+			t.Errorf("took %v beside %s, want the device no domain holds", got, device)
+		}
+	}
+}
+
 func TestAllocatorBusyFallback(t *testing.T) {
 	f := pciHost()
 	g := startPool(t, f, devA, devB)
@@ -283,6 +300,35 @@ func TestAllocatorClaimFailsClosedOnActiveReadError(t *testing.T) {
 	}
 }
 
+// A domain whose devices cannot be read may hold any of the pool.
+func TestAllocatorClaimFailsClosedOnUnreadableDomain(t *testing.T) {
+	f := pciHost()
+	g := startPool(t, f, devA)
+	f.domains["broken"] = &fakeDomain{running: true, xml: "<domain"}
+	if n, err := g.Increase(context.Background(), 1); n != 0 || err == nil || errors.Is(err, errNoDevice) {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	if len(f.createdVolumes) != 0 || len(g.reserved) != 0 {
+		t.Fatalf("volumes %v, reserved %v", f.createdVolumes, g.reserved)
+	}
+}
+
+func TestAllocatorFailedStartWithUnreadableDevicesKeepsItsError(t *testing.T) {
+	f := pciHost()
+	g := startPool(t, f, devA, devB)
+	boom := errors.New("libvirt exploded")
+	f.createHook = func(string) error {
+		f.activeErr = errors.New("connection reset")
+		return boom
+	}
+	if n, err := g.Increase(context.Background(), 1); n != 0 || !errors.Is(err, boom) {
+		t.Fatalf("n=%d err=%v, want the start's own error", n, err)
+	}
+	if got := f.volumeNames(); len(got) != 0 || len(g.reserved) != 0 {
+		t.Fatalf("volumes %v, reserved %v", got, g.reserved)
+	}
+}
+
 func TestAllocatorPartialIncrease(t *testing.T) {
 	f := pciHost()
 	g := startPool(t, f, devA, devB)
@@ -339,15 +385,19 @@ func TestAllocatorUsedSetReadUnderReservationLock(t *testing.T) {
 	done := make(chan struct{})
 	f.afterActiveRead = func() {
 		if fired.CompareAndSwap(false, true) {
+			// With the lock held the other claim can only finish after this one.
+			free := g.mu.TryLock()
+			if free {
+				g.mu.Unlock()
+			}
 			go func() {
 				defer close(done)
 				other, _ = g.claimDevice(context.Background(), map[string]bool{})
 				f.outside("started", other)
 				g.releaseDevice(other)
 			}()
-			select {
-			case <-done:
-			case <-time.After(200 * time.Millisecond):
+			if free {
+				<-done
 			}
 		}
 	}

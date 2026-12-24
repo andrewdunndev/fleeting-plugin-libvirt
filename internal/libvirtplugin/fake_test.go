@@ -63,6 +63,10 @@ type fakeClient struct {
 	onSetLease  func(name string)
 	leaseWrites int
 	destroyErr  error
+	listVolErr  error
+	listDomErr  error
+	// deleteVolErr decides by name whether deleting a volume fails.
+	deleteVolErr func(name string) error
 	// resident answers ResidentMemory, in KiB by domain name.
 	resident    map[string]uint64
 	residentErr error
@@ -149,6 +153,11 @@ func (f *fakeClient) DeleteVolume(ctx context.Context, _, name string) error {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.deleteVolErr != nil {
+		if err := f.deleteVolErr(name); err != nil {
+			return err
+		}
+	}
 	if _, ok := f.volumes[name]; !ok {
 		return fmt.Errorf("volume %s: %w", name, ErrNotFound)
 	}
@@ -160,6 +169,9 @@ func (f *fakeClient) DeleteVolume(ctx context.Context, _, name string) error {
 func (f *fakeClient) ListVolumes(_ context.Context, _ string) ([]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.listVolErr != nil {
+		return nil, f.listVolErr
+	}
 	var out []string
 	for n := range f.volumes {
 		out = append(out, n)
@@ -242,6 +254,9 @@ func (f *fakeClient) SetLease(_ context.Context, name, xml string) error {
 func (f *fakeClient) ListDomains(_ context.Context, namePrefix string) ([]DomainInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.listDomErr != nil {
+		return nil, f.listDomErr
+	}
 	var out []DomainInfo
 	for _, d := range f.domains {
 		if strings.HasPrefix(d.info.Name, namePrefix) {
