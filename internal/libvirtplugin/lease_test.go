@@ -24,7 +24,7 @@ const (
 // fakeProc points procPath at a directory holding our PID namespace, the
 // uptime and the entry of this process's parent, which Init takes for the
 // daemon.
-func fakeProc(t *testing.T) {
+func fakeProc(t testing.TB) {
 	t.Helper()
 	old := procPath
 	procPath = t.TempDir()
@@ -39,14 +39,14 @@ func fakeProc(t *testing.T) {
 	writeStat(t, os.Getppid(), "S", 100)
 }
 
-func setUptime(t *testing.T, s int64) {
+func setUptime(t testing.TB, s int64) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(procPath, "uptime"), fmt.Appendf(nil, "%d.42 1234.56\n", s), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func writeStat(t *testing.T, pid int, state string, start uint64) {
+func writeStat(t testing.TB, pid int, state string, start uint64) {
 	t.Helper()
 	dir := filepath.Join(procPath, strconv.Itoa(pid))
 	if err := os.MkdirAll(dir, 0o755); err != nil {

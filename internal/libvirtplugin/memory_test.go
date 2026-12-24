@@ -37,7 +37,7 @@ func budgetConfig(t *testing.T, partition string, budget map[string]int) Config 
 	return c
 }
 
-func writeMeminfo(t *testing.T, body string) {
+func writeMeminfo(t testing.TB, body string) {
 	t.Helper()
 	old := meminfoPath
 	meminfoPath = filepath.Join(t.TempDir(), "meminfo")
