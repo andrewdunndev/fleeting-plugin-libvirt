@@ -1131,6 +1131,23 @@ func TestHungAdmitCommandIsKilledAndReleasesLock(t *testing.T) {
 	}
 }
 
+// The exit status alone decides, even when something the command started in the
+// background still holds its output.
+func TestAdmitCommandMayLeaveAProcessBehind(t *testing.T) {
+	old := admitOutputWait
+	admitOutputWait = 50 * time.Millisecond
+	t.Cleanup(func() { admitOutputWait = old })
+	for exit, admitted := range map[string]int{"0": 1, "1": 0} {
+		c := baseConfig()
+		c.LockFile = filepath.Join(t.TempDir(), "lock")
+		c.AdmitCommand = "sleep 3 & exit " + exit
+		g, _ := newGroup(t, c, false)
+		if n, err := g.Increase(context.Background(), 1); n != admitted || (err == nil) != (admitted == 1) {
+			t.Errorf("exit %s: Increase = %d, %v", exit, n, err)
+		}
+	}
+}
+
 func openFDs(t *testing.T) int {
 	t.Helper()
 	ents, err := os.ReadDir("/dev/fd")

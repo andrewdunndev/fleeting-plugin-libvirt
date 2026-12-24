@@ -31,6 +31,9 @@ const (
 var (
 	dialContext  = (&net.Dialer{}).DialContext
 	admitTimeout = 2 * time.Minute
+	// admitOutputWait bounds the wait for the output of admit_command once it
+	// has exited or been killed.
+	admitOutputWait = 5 * time.Second
 )
 
 // InstanceGroup implements fleeting's provider.InstanceGroup over libvirt.
@@ -518,9 +521,11 @@ func (g *InstanceGroup) admit(ctx context.Context, name string) error {
 		"FLEETING_LIBVIRT_MEMORY_MIB="+strconv.Itoa(g.MemoryMiB),
 		"FLEETING_LIBVIRT_VCPU_COUNT="+strconv.Itoa(g.VCPUCount),
 	)
-	cmd.WaitDelay = 5 * time.Second
+	cmd.WaitDelay = admitOutputWait
 	out, err := cmd.CombinedOutput()
-	if err == nil {
+	// ErrWaitDelay is a zero exit with a background process still holding the
+	// output.
+	if err == nil || errors.Is(err, exec.ErrWaitDelay) {
 		return nil
 	}
 	msg := strings.TrimSpace(string(out))
