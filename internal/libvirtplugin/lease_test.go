@@ -282,6 +282,38 @@ func TestHeartbeatRenewsTheLeaseOrFails(t *testing.T) {
 	}
 }
 
+// Without the clock a lease can be neither written nor judged. An empty one
+// would take the lease away, and a zero clock would make every lease look valid.
+func TestUnreadableClockLeavesLeasesAlone(t *testing.T) {
+	fakeProc(t)
+	openPort(t)
+	g, f := newGroup(t, leaseConfig(), false)
+	if n, err := g.Increase(context.Background(), 1); n != 1 || err != nil {
+		t.Fatalf("Increase = %d, %v", n, err)
+	}
+	var name string
+	for n := range f.domains {
+		name = n
+	}
+	before := *f.domains[name].info.Lease
+	if err := os.Remove(filepath.Join(procPath, "uptime")); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := g.Increase(context.Background(), 1); n != 0 || err == nil || len(f.domains) != 1 || len(f.volumes) != 1 {
+		t.Errorf("Increase = %d, %v, domains %v, volumes %v: started without a lease", n, err, f.domains, f.volumes)
+	}
+	err := g.Update(context.Background(), func(i string, s provider.State) { t.Errorf("reported %s as %s", i, s) })
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("Update err=%v", err)
+	}
+	if err := g.Heartbeat(context.Background(), name); !errors.Is(err, provider.ErrInstanceUnhealthy) {
+		t.Errorf("Heartbeat err=%v", err)
+	}
+	if got := f.domains[name].info.Lease; got == nil || *got != before || f.leaseWrites != 0 {
+		t.Errorf("lease now %+v after %d writes, want %+v", got, f.leaseWrites, before)
+	}
+}
+
 // Another daemon may hold an unreadable lease, and one such VM must not stop
 // Update for the rest.
 func TestUpdateLeavesOutAnUnreadableLease(t *testing.T) {

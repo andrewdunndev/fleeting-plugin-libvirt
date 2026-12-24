@@ -334,6 +334,94 @@ func TestStaticCredentialsSeedNothingAndPassKeyThrough(t *testing.T) {
 	}
 }
 
+// A listing that failed must not read as a host without volumes or domains.
+func TestFailedListingRemovesNothing(t *testing.T) {
+	boom := errors.New("connection reset")
+	for name, fault := range map[string]func(*fakeClient){
+		"volumes": func(f *fakeClient) { f.listVolErr = boom },
+		"domains": func(f *fakeClient) { f.listDomErr = boom },
+	} {
+		t.Run(name, func(t *testing.T) {
+			g, f := newGroup(t, efiConfig(), false)
+			live := f.addInstance(t, "00000001", nil)
+			fault(f)
+			err := g.Update(context.Background(), func(i string, s provider.State) { t.Errorf("reported %s as %s", i, s) })
+			if !errors.Is(err, boom) {
+				t.Errorf("Update err=%v", err)
+			}
+			f.listVolErr, f.listDomErr = nil, boom
+			if done, err := g.Decrease(context.Background(), []string{live}); len(done) != 0 || !errors.Is(err, boom) {
+				t.Errorf("Decrease = %v, %v", done, err)
+			}
+			if f.domains[live] == nil || len(f.volumes) != 2 {
+				t.Errorf("domains %v, volumes %v", f.domains, f.volumes)
+			}
+		})
+	}
+}
+
+func TestUpdateGoesOnPastAnOrphanVolumeItCannotDelete(t *testing.T) {
+	g, f := newGroup(t, baseConfig(), false)
+	live := f.addInstance(t, "00000003", nil)
+	stuck, free := strings.Replace(live, "00000003", "00000001", 1), strings.Replace(live, "00000003", "00000002", 1)
+	f.volumes[stuck], f.volumes[free] = "", ""
+	f.deleteVolErr = func(name string) error {
+		if name == stuck {
+			return errors.New("volume in use")
+		}
+		return nil
+	}
+	if got := states(t, g); len(got) != 1 || got[live] != provider.StateRunning {
+		t.Fatalf("reported %v", got)
+	}
+	if !slices.Equal(f.deletedVolumes, []string{free}) {
+		t.Fatalf("deleted %v, want %s", f.deletedVolumes, free)
+	}
+}
+
+// An instance is reported removed only once its volumes are gone too, so that
+// the caller asks again for the one whose volume is left.
+func TestDecreaseLeavesOutAnInstanceWhoseVolumeStays(t *testing.T) {
+	for _, stuck := range []func(string) string{nvramName, func(name string) string { return name }} {
+		g, f := newGroup(t, efiConfig(), false)
+		a, b := f.addInstance(t, "00000001", nil), f.addInstance(t, "00000002", nil)
+		inUse := errors.New("volume in use")
+		f.deleteVolErr = func(name string) error {
+			if name == stuck(a) {
+				return inUse
+			}
+			return nil
+		}
+		if done, err := g.Decrease(context.Background(), []string{a}); len(done) != 0 || !errors.Is(err, inUse) {
+			t.Fatalf("%s stuck: Decrease = %v, %v", stuck(a), done, err)
+		}
+		if done, err := g.Decrease(context.Background(), []string{a, b}); !slices.Equal(done, []string{b}) || err != nil {
+			t.Fatalf("%s stuck: Decrease of both = %v, %v", stuck(a), done, err)
+		}
+		f.deleteVolErr = nil
+		if done, err := g.Decrease(context.Background(), []string{a}); !slices.Equal(done, []string{a}) || err != nil || len(f.volumes) != 0 {
+			t.Fatalf("%s free again: Decrease = %v, %v, volumes %v", stuck(a), done, err, f.volumes)
+		}
+	}
+}
+
+func TestFailedCreateDeletesTheDiskWhenNVRAMStays(t *testing.T) {
+	g, f := newGroup(t, efiConfig(), false)
+	f.createErr = errors.New("no firmware")
+	f.deleteVolErr = func(name string) error {
+		if name != domainOfVolume(name) {
+			return errors.New("volume in use")
+		}
+		return nil
+	}
+	if n, err := g.Increase(context.Background(), 1); n != 0 || !errors.Is(err, f.createErr) {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	if len(f.volumes) != 1 || len(f.deletedVolumes) != 1 {
+		t.Fatalf("volumes left %v, deleted %v", f.volumes, f.deletedVolumes)
+	}
+}
+
 func TestDecreaseIsIdempotent(t *testing.T) {
 	g, f := newGroup(t, baseConfig(), false)
 	_, _ = g.Increase(context.Background(), 1)
@@ -1183,6 +1271,32 @@ func TestLockOpensExistingFileWithoutCreate(t *testing.T) {
 	}
 }
 
+// The lock is what keeps two entries from admitting against the same room, so
+// without it nothing may start.
+func TestIncreaseWithoutTheLockStartsNothing(t *testing.T) {
+	orig := openFile
+	t.Cleanup(func() { openFile = orig })
+	for want, open := range map[string]func(string, int, os.FileMode) (*os.File, error){
+		"opening lock_file": func(string, int, os.FileMode) (*os.File, error) { return nil, os.ErrPermission },
+		"locking": func(name string, flag int, perm os.FileMode) (*os.File, error) {
+			f, err := orig(name, flag, perm)
+			_ = f.Close()
+			return f, err
+		},
+	} {
+		c := baseConfig()
+		c.LockFile = filepath.Join(t.TempDir(), "lock")
+		g, f := newGroup(t, c, false)
+		openFile = open
+		if n, err := g.Increase(context.Background(), 1); n != 0 || err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Increase = %d, %v, want an error with %q", n, err, want)
+		}
+		if len(f.createdVolumes) != 0 || len(f.domains) != 0 {
+			t.Errorf("%s: volumes %v, domains %v", want, f.createdVolumes, f.domains)
+		}
+	}
+}
+
 func TestLockCreatesMissingFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "lock")
 	unlock, err := acquireLock(context.Background(), path)
@@ -1723,6 +1837,7 @@ func TestRefusalBackoffHoldsAndGrows(t *testing.T) {
 		}
 		// The pool is used up now, and the success started the windows over.
 		refusedFor(refusalBackoff)
+		refusedFor(2 * refusalBackoff)
 	})
 }
 

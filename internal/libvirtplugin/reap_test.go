@@ -119,6 +119,32 @@ func TestReapReportsFailedRemoval(t *testing.T) {
 	}
 }
 
+// Each of these reads decides whether a VM goes, so one that fails must keep it
+// and be reported.
+func TestReapKeepsTheVMWhenAReadFails(t *testing.T) {
+	boom := errors.New("connection reset")
+	for want, fault := range map[string]func(*testing.T, *fakeClient){
+		"uptime":                 func(t *testing.T, _ *fakeClient) { _ = os.Remove(filepath.Join(procPath, "uptime")) },
+		"self/ns/pid":            func(t *testing.T, _ *fakeClient) { _ = os.Remove(filepath.Join(procPath, "self/ns/pid")) },
+		"listing active domains": func(_ *testing.T, f *fakeClient) { f.activeErr = boom },
+		"rereading the lease":    func(_ *testing.T, f *fakeClient) { f.listDomErr = boom },
+	} {
+		t.Run(want, func(t *testing.T) {
+			fakeProc(t)
+			f := newFake()
+			name := f.addInstance(t, "00000001", &vmLease{Daemon: daemon{PID: exitedPID(t), Start: 5, PIDNS: testPIDNS}, Pool: "pool", Expires: 1})
+			fault(t, f)
+			var out bytes.Buffer
+			if err := reap(context.Background(), f, &out); err == nil || !strings.Contains(err.Error(), want) || out.Len() > 0 {
+				t.Errorf("err=%v printed %q", err, out.String())
+			}
+			if f.domains[name] == nil || len(f.volumes) != 2 {
+				t.Errorf("domains %v, volumes %v", f.domains, f.volumes)
+			}
+		})
+	}
+}
+
 // A claim may land, or a dying daemon renew, while the reaper reads.
 func TestReapSeesLeaseWrittenDuringTheRead(t *testing.T) {
 	dead := daemon{Start: 100, PIDNS: testPIDNS}

@@ -282,6 +282,35 @@ func TestAllocatorClaimFailsClosedOnActiveReadError(t *testing.T) {
 	}
 }
 
+// A domain whose devices cannot be read may hold any of the pool.
+func TestAllocatorClaimFailsClosedOnUnreadableDomain(t *testing.T) {
+	f := pciHost()
+	g := startPool(t, f, devA)
+	f.domains["broken"] = &fakeDomain{running: true, xml: "<domain"}
+	if n, err := g.Increase(context.Background(), 1); n != 0 || err == nil || errors.Is(err, errNoDevice) {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	if len(f.createdVolumes) != 0 || len(g.reserved) != 0 {
+		t.Fatalf("volumes %v, reserved %v", f.createdVolumes, g.reserved)
+	}
+}
+
+func TestAllocatorFailedStartWithUnreadableDevicesKeepsItsError(t *testing.T) {
+	f := pciHost()
+	g := startPool(t, f, devA, devB)
+	boom := errors.New("libvirt exploded")
+	f.createHook = func(string) error {
+		f.activeErr = errors.New("connection reset")
+		return boom
+	}
+	if n, err := g.Increase(context.Background(), 1); n != 0 || !errors.Is(err, boom) {
+		t.Fatalf("n=%d err=%v, want the start's own error", n, err)
+	}
+	if got := f.volumeNames(); len(got) != 0 || len(g.reserved) != 0 {
+		t.Fatalf("volumes %v, reserved %v", got, g.reserved)
+	}
+}
+
 func TestAllocatorPartialIncrease(t *testing.T) {
 	f := pciHost()
 	g := startPool(t, f, devA, devB)
