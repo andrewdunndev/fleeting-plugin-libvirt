@@ -23,7 +23,8 @@ die() {
 
 show_logs() {
   # The job's log is public, and libvirt writes the host name to its own.
-  tail -n 40 "$logs/daemons.log" 2>/dev/null | grep -v 'hostname:' || true
+  # The image has no guest agent, and libvirt logs each question to it.
+  grep -v -e 'hostname:' -e 'Guest agent is not' "$logs/daemons.log" 2>/dev/null | tail -n 20 || true
 }
 trap '[[ $? -eq 0 ]] || show_logs' EXIT
 
