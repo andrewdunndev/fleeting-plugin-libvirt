@@ -73,33 +73,18 @@ The docker-autoscaler executor needs a docker CLI in the guest image. On a podma
 
 ## Use with forgehand
 
+Start from forgehand's [example config](https://gitlab.com/dunn.dev/forgehand/-/blob/main/examples/forgehand.toml),
+which has every required key. The plugin's part of a scale set is:
+
 ```toml
-[[scalesets]]
-name = "example"
-url = "https://github.com/owner/repo"
-labels = ["self-hosted", "example"]
-
-[scalesets.github_app]
-client_id = "Iv1.0000000000000000"
-installation_id = 12345678
-private_key_path = "/run/credentials/forgehand.service/app.pem"
-
-[scalesets.runner]
-dir = "/opt/actions-runner"
-
 [scalesets.autoscaler]
 plugin = "registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.3"
-max_instances = 4
 
 [scalesets.autoscaler.plugin_config]
 pool_name = "images"
 base_volume_name = "golden.qcow2"
 name_prefix = "forgehand-"
 firmware = "bios"
-
-[scalesets.autoscaler.connector_config]
-protocol = "ssh"
-username = "runner"
 ```
 
 `name_prefix` must differ from every other plugin instance on the same libvirt, meaning each `[[runners]]` entry and each forgehand scale set.
@@ -129,7 +114,7 @@ An unknown key fails Init and names the key.
 | `title` | none | domain `<title>`, one line |
 | `resource_partition` | none | cgroup partition such as `/machine/ci`; it must exist |
 | `lock_file` | none | held across the memory checks, admission, volume creation and start of each instance; waiting longer than five minutes for it refuses that Increase. Use a directory that is not sticky and world-writable (for example under `/run`), shared by every account that runs the plugin |
-| `admit_command` | none | run with `/bin/sh -c` under the lock; non-zero refuses that instance, and it is killed with its children after two minutes. Requires `lock_file` |
+| `admit_command` | none | run with `/bin/sh -c` under the lock; non-zero refuses that instance. After two minutes it is killed with its children, which refuses the instance too. Requires `lock_file` |
 | `memory_budget_mib` | none | map of cgroup partition to MiB: the most memory the VMs in that partition and below it may be configured with, overhead included. Names only `resource_partition` and partitions above it. Requires `lock_file`; see Memory limits |
 | `memory_overhead_mib` | 1024 | what each VM is charged against a budget on top of its memory, for QEMU itself and the page cache of its disk; 0 means the default. In a lab, VMs of 768 MiB took 867 MiB more each, all but 26 MiB of it page cache the host can reclaim |
 | `reserved_host_memory_mib` | 0 (off) | host memory to keep available after the new instance and every running VM have touched all of theirs. Requires `lock_file`; see Memory limits |

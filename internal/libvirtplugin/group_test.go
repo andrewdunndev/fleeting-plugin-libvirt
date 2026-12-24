@@ -1086,6 +1086,7 @@ func TestLockTimeoutRefusesIncrease(t *testing.T) {
 // time. The background child redirects its output, so that only the pipe it holds
 // open for writing tells whether it outlived the kill.
 func TestHungAdmitCommandIsKilledAndReleasesLock(t *testing.T) {
+	productionBackoff(t)
 	old := admitTimeout
 	admitTimeout = 200 * time.Millisecond
 	t.Cleanup(func() { admitTimeout = old })
@@ -1101,12 +1102,19 @@ func TestHungAdmitCommandIsKilledAndReleasesLock(t *testing.T) {
 	t.Cleanup(func() { _ = syscall.Close(fd) })
 	c := baseConfig()
 	c.LockFile = filepath.Join(dir, "lock")
-	c.AdmitCommand = "sleep 20 >" + held + " 2>&1 & sleep 30"
+	runs := filepath.Join(dir, "runs")
+	c.AdmitCommand = "echo run >>" + runs + "; echo waiting for room; sleep 20 >" + held + " 2>&1 & sleep 30"
 	g, f := newGroup(t, c, false)
 	start := time.Now()
-	n, err := g.Increase(context.Background(), 1)
-	if n != 0 || err == nil || !strings.Contains(err.Error(), "did not finish") {
+	n, err := g.Increase(context.Background(), 4)
+	if n != 0 || !errors.Is(err, errAdmissionRefused) || !strings.Contains(err.Error(), "did not finish") || !strings.Contains(err.Error(), "waiting for room") {
 		t.Fatalf("Increase = %d, %v", n, err)
+	}
+	if got, err := os.ReadFile(runs); err != nil || string(got) != "run\n" {
+		t.Fatalf("admit_command runs = %q, %v; want one", got, err)
+	}
+	if err := g.heldRefusal(); err == nil {
+		t.Fatal("a hung admit_command left no hold")
 	}
 	if time.Since(start) > 5*time.Second {
 		t.Fatalf("took %s", time.Since(start))
@@ -1128,6 +1136,32 @@ func TestHungAdmitCommandIsKilledAndReleasesLock(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatalf("admit_command child outlived its kill: read %d, %v", n, err)
 		}
+	}
+}
+
+func TestCancelledAdmitCommandIsNoRefusal(t *testing.T) {
+	productionBackoff(t)
+	dir := t.TempDir()
+	started := filepath.Join(dir, "started")
+	c := baseConfig()
+	c.LockFile = filepath.Join(dir, "lock")
+	c.AdmitCommand = "touch " + started + "; exec sleep 30"
+	g, _ := newGroup(t, c, false)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		defer cancel()
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			if _, err := os.Stat(started); err == nil {
+				return
+			}
+		}
+	}()
+	if n, err := g.Increase(ctx, 1); n != 0 || !errors.Is(err, context.Canceled) || errors.Is(err, errAdmissionRefused) {
+		t.Fatalf("Increase = %d, %v", n, err)
+	}
+	if err := g.heldRefusal(); err != nil {
+		t.Fatalf("a cancelled create left a hold: %v", err)
 	}
 }
 

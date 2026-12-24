@@ -22,8 +22,8 @@ const (
 	credentialPrefix = "ssh.authorized_keys."
 	defaultVCPU      = 2
 	defaultMemoryMiB = 4096
-	// defaultMemoryOverheadMiB is an estimate of what QEMU holds outside guest
-	// RAM, not a measurement.
+	// defaultMemoryOverheadMiB covers QEMU itself and the page cache of the
+	// VM's disk, rounded up from the measurement in the README.
 	defaultMemoryOverheadMiB = 1024
 	unboundedSize            = math.MaxInt32
 	firmwareBIOS             = "bios"
