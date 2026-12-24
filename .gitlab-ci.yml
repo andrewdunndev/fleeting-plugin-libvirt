@@ -78,6 +78,8 @@ vm-suite:
   rules:
     - if: $CI_PIPELINE_SOURCE != "merge_request_event"
     - changes: ["**/*.go", go.mod, go.sum, scripts/vm-suite.sh, .gitlab-ci.yml]
+      variables:
+        VM_SUITE_SHORT: "true"
   script:
     - git clone -q --depth 1 --branch "${CI_COMMIT_TAG:-$FORGEHAND_REF}" https://gitlab.com/dunn.dev/forgehand.git /tmp/forgehand || git clone -q --depth 1 https://gitlab.com/dunn.dev/forgehand.git /tmp/forgehand
     - scripts/vm-suite.sh /tmp/forgehand
