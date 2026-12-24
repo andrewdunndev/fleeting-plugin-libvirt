@@ -93,7 +93,7 @@ go build -o "$FORGEHAND_LIBVIRT_PLUGIN" ./cmd/fleeting-plugin-libvirt
 
 short=() slow=
 if [[ -n ${VM_SUITE_SHORT:-} ]]; then
-  short=(-short) slow='TestReapLate|TestReapRunner|TestPluginCut|TestIdleGuard'
+  short=(-short) slow='TestAdopt|TestReapLate|TestReapRunner|TestPluginCut|TestIdleGuard'
 fi
 
 vms=0
