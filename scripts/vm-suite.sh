@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# Starts a real libvirt in a privileged Fedora CI container that has /dev/kvm,
-# then runs TestProvisioning on nested VMs. It installs packages and changes
-# system state, so it is only for a throwaway machine.
+# usage: vm-suite.sh FORGEHAND_CHECKOUT
+#
+# Starts a real libvirt in a privileged Fedora CI container that has /dev/kvm.
+# On nested VMs it then runs TestProvisioning, and forgehand's internal/vmtest
+# with this plugin. It installs packages and changes system state, so it is
+# only for a throwaway machine. Both projects run it in CI.
 set -euo pipefail
 
 # To move to another release, check the new sum against Fedora's signed
@@ -19,16 +22,23 @@ die() {
 }
 
 show_logs() {
-  # The log is public, and libvirtd writes the host name to it.
-  tail -n 40 "$logs/libvirtd.log" 2>/dev/null | grep -v 'hostname:' || true
+  # The job's log is public, and libvirt writes the host name to its own.
+  # The image has no guest agent, and libvirt logs each question to it.
+  grep -v -e 'hostname:' -e 'Guest agent is not' "$logs/daemons.log" 2>/dev/null | tail -n 20 || true
 }
 trap '[[ $? -eq 0 ]] || show_logs' EXIT
+
+[[ $# -eq 1 ]] || die "usage: vm-suite.sh FORGEHAND_CHECKOUT"
+forgehand=$(realpath "$1")
+cd "$(dirname "$0")/.."
+git log -1 --format='fleeting-plugin-libvirt %h %s'
+git -C "$forgehand" log -1 --format='forgehand %h %s'
 
 [[ -c /dev/kvm ]] || die "/dev/kvm is missing; the suite does not fall back to emulation"
 
 dnf install -y -q --setopt=install_weak_deps=False --setopt=minrate=1M --setopt=timeout=15 \
-  libvirt-client libvirt-daemon libvirt-daemon-driver-network libvirt-daemon-driver-qemu \
-  libvirt-daemon-driver-storage-core qemu-kvm-core dnsmasq >/dev/null
+  libvirt-client libvirt-daemon-driver-network libvirt-daemon-driver-qemu libvirt-daemon-driver-storage-core \
+  libvirt-daemon-log libvirt-daemon-proxy qemu-kvm-core dnsmasq >/dev/null
 
 image_ok() { echo "$image_sha256  $pool/$image" | sha256sum --check --status; }
 
@@ -51,8 +61,14 @@ while read -r pid; do
   echo "$pid" >/sys/fs/cgroup/job/cgroup.procs || true # it may have exited
 done </sys/fs/cgroup/cgroup.procs
 
+# One daemon for each driver, as Fedora ships it. The plugin reaches them
+# through virtproxyd, which keeps a connection open when virtqemud restarts.
+# The log setting is exported for the test that starts virtqemud again.
 virtlogd --daemon
-LIBVIRT_LOG_OUTPUTS="3:file:$logs/libvirtd.log" libvirtd --daemon
+export LIBVIRT_LOG_OUTPUTS="3:file:$logs/daemons.log"
+for daemon in virtnetworkd virtstoraged virtqemud virtproxyd; do
+  "$daemon" --daemon
+done
 export LIBVIRT_DEFAULT_URI=qemu:///system
 
 virsh pool-create-as images dir --target "$pool"
@@ -66,13 +82,23 @@ virsh net-create /dev/stdin <<'XML'
 </network>
 XML
 
-FLEETING_LIBVIRT_BASE_VOLUME=$image \
-  go test -count=1 -timeout 5m -run '^TestProvisioning$' -v ./cmd/fleeting-plugin-libvirt
+export FLEETING_LIBVIRT_BASE_VOLUME=$image
+export FORGEHAND_LIBVIRT_PLUGIN=/tmp/fleeting-plugin-libvirt
+go build -o "$FORGEHAND_LIBVIRT_PLUGIN" ./cmd/fleeting-plugin-libvirt
 
-# go test also passes when the test skips or no longer exists. QEMU leaves one
-# log for each VM it started.
-vms=$(find "$logs/qemu" -name 'itest-*.log' | wc -l)
-((vms > 0)) || die "no VM ran"
+vms=0
+# run DIR TIMEOUT ARGS... runs go test in DIR. go test also passes when a test
+# skips or no longer exists, so a skip fails here, as does a run without a VM.
+# QEMU leaves one log for each VM it started.
+run() {
+  local before=$vms
+  (cd "$1" && go test -count=1 -v -timeout "$2" "${@:3}") | tee /tmp/test.log
+  ! grep -e '--- SKIP' /tmp/test.log || die "a test was skipped"
+  vms=$(find "$logs/qemu" -name '*.log' | wc -l)
+  ((vms > before)) || die "no VM ran in $*"
+}
+run . 5m -run '^TestProvisioning$' ./cmd/fleeting-plugin-libvirt
+run "$forgehand" 15m ./internal/vmtest
 
 domains=$(virsh list --all --name | sed '/^$/d')
 [[ -z $domains ]] || die "domains left behind: $domains"
