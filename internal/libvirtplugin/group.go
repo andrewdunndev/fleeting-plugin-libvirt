@@ -183,7 +183,7 @@ const refusalBackoffMax = 5 * time.Minute
 
 var (
 	errAdmissionRefused = errors.New("admission refused")
-	errNoDevice         = errors.New("no free device in plugin_config.pci_devices")
+	errNoDevice         = errors.New("no free device in plugin_config.pci_devices; running VMs hold them all: wait for one to end, add an address, or lower max_instances")
 )
 
 func (g *InstanceGroup) newName() (string, error) {
@@ -358,7 +358,7 @@ func (g *InstanceGroup) createOne(ctx context.Context, tried map[string]bool) er
 	}
 	path, err := g.client.CreateVolume(ctx, g.PoolName, name, volXML)
 	if err != nil {
-		return fmt.Errorf("creating volume %s: %w", name, err)
+		return fmt.Errorf("creating volume %s: %w; check that pool %q is active and has free space", name, err, g.PoolName)
 	}
 
 	spec := domainSpec{
@@ -394,7 +394,7 @@ func (g *InstanceGroup) createOne(ctx context.Context, tried map[string]bool) er
 		}
 		if dev == "" || !g.deviceTaken(ctx, dev) {
 			g.removeVolumes(ctx, name)
-			return fmt.Errorf("starting domain %s: %w", name, err)
+			return fmt.Errorf("starting domain %s: %w; check that network %q is active and the host has /dev/kvm and free memory, then see libvirt's log for this VM, under /var/log/libvirt/qemu", name, err, g.NetworkName)
 		}
 		tried[dev] = true
 		g.releaseDevice(dev)

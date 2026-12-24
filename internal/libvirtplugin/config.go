@@ -23,7 +23,8 @@ const (
 	defaultVCPU      = 2
 	defaultMemoryMiB = 4096
 	// defaultMemoryOverheadMiB covers QEMU itself and the page cache of the
-	// VM's disk, rounded up from the measurement in the README.
+	// VM's disk. Measured VMs of 768 MiB took 867 MiB more each, all but 26 MiB
+	// of it page cache.
 	defaultMemoryOverheadMiB = 1024
 	unboundedSize            = math.MaxInt32
 	firmwareBIOS             = "bios"
@@ -176,10 +177,10 @@ func domainOfVolume(vol string) string {
 func checkLocalURI(uri string) error {
 	u, err := url.Parse(uri)
 	if err != nil {
-		return errors.New("plugin_config.uri is not a valid URL; use qemu:///system or qemu:///session")
+		return errors.New("plugin_config.uri is not a valid URL; use qemu:///system")
 	}
 	if (u.Scheme != "qemu" && u.Scheme != "qemu+unix") || u.Host != "" {
-		return fmt.Errorf("plugin_config.uri %q is not supported: only the local unix socket is supported (qemu:///system, qemu:///session or qemu+unix:///system?socket=PATH)", u.Redacted())
+		return fmt.Errorf("plugin_config.uri %q is not supported: only the local unix socket is supported (qemu:///system, or qemu+unix:///system?socket=PATH for another socket)", u.Redacted())
 	}
 	return nil
 }
