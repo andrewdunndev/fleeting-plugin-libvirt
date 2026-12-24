@@ -140,6 +140,23 @@ func TestInstanceIsLeasedFromCreation(t *testing.T) {
 	}
 }
 
+func TestRunningDaemonWithUnreadableStatIsNotGone(t *testing.T) {
+	fakeProc(t)
+	d := daemon{PID: os.Getppid(), Start: 12345, PIDNS: testPIDNS}
+	fields := strings.Repeat(" 7", 18)
+	for name, stat := range map[string]string{
+		"no command name":       "1 a S" + fields + " 12345 0 0\n",
+		"cut in the start time": "1 (a) S" + fields + " 123",
+	} {
+		if err := os.WriteFile(filepath.Join(procPath, strconv.Itoa(d.PID), "stat"), []byte(stat), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if gone, err := d.gone(); gone || err == nil || !strings.Contains(err.Error(), "cannot be read") {
+			t.Errorf("%s: gone=%t err=%v", name, gone, err)
+		}
+	}
+}
+
 func TestInitWithReapAfterNeedsProc(t *testing.T) {
 	old := procPath
 	procPath = t.TempDir()
