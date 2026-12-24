@@ -19,8 +19,8 @@ die() {
 }
 
 show_logs() {
-  # libvirt and QEMU both log the host name.
-  tail -n 40 "$logs"/libvirtd.log "$logs"/qemu/*.log 2>/dev/null | grep -v 'hostname:' || true
+  # The log is public, and libvirtd writes the host name to it.
+  tail -n 40 "$logs/libvirtd.log" 2>/dev/null | grep -v 'hostname:' || true
 }
 trap '[[ $? -eq 0 ]] || show_logs' EXIT
 
