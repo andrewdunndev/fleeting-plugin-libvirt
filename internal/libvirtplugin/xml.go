@@ -350,8 +350,8 @@ func pciAddress(domain, bus, slot, function *uint) string {
 }
 
 // parseHostdevAddresses returns the host PCI addresses a domain passes
-// through. The guest-side address child and hostdevs of other kinds are not
-// host addresses and are ignored.
+// through, as a hostdev, an interface or an NVMe disk. The guest-side address
+// child and hostdevs of other kinds are not host addresses and are ignored.
 func parseHostdevAddresses(s string) ([]string, error) {
 	var d libvirtxml.Domain
 	if err := d.Unmarshal(s); err != nil {
@@ -361,12 +361,24 @@ func parseHostdevAddresses(s string) ([]string, error) {
 		return nil, nil
 	}
 	var out []string
-	for _, h := range d.Devices.Hostdevs {
-		if h.SubsysPCI == nil || h.SubsysPCI.Source == nil || h.SubsysPCI.Source.Address == nil {
-			continue
-		}
-		if a := h.SubsysPCI.Source.Address; a.Bus != nil {
+	add := func(a *libvirtxml.DomainAddressPCI) {
+		if a != nil && a.Bus != nil {
 			out = append(out, pciAddress(a.Domain, a.Bus, a.Slot, a.Function))
+		}
+	}
+	for _, h := range d.Devices.Hostdevs {
+		if h.SubsysPCI != nil && h.SubsysPCI.Source != nil {
+			add(h.SubsysPCI.Source.Address)
+		}
+	}
+	for _, i := range d.Devices.Interfaces {
+		if i.Source != nil && i.Source.Hostdev != nil && i.Source.Hostdev.PCI != nil {
+			add(i.Source.Hostdev.PCI.Address)
+		}
+	}
+	for _, k := range d.Devices.Disks {
+		if k.Source != nil && k.Source.NVME != nil && k.Source.NVME.PCI != nil {
+			add(k.Source.NVME.PCI.Address)
 		}
 	}
 	return out, nil

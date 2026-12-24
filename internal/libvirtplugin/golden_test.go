@@ -284,7 +284,7 @@ func TestParseForeignDomain(t *testing.T) {
 	if mac, err := parseDomainMAC(foreignDomainXML); err != nil || mac != "aa:bb:cc:dd:ee:ff" {
 		t.Fatalf("mac %q %v", mac, err)
 	}
-	if got, err := parseHostdevAddresses(foreignDomainXML); err != nil || !slices.Equal(got, []string{"0000:0a:00.1"}) {
+	if got, err := parseHostdevAddresses(foreignDomainXML); err != nil || !slices.Equal(got, []string{"0000:0a:00.1", "0000:05:10.1", "0000:01:00.0"}) {
 		t.Fatalf("hostdevs %v %v", got, err)
 	}
 }
