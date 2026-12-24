@@ -8,7 +8,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/hashicorp/go-hclog"
 	"gitlab.com/gitlab-org/fleeting/fleeting/provider"
@@ -339,15 +338,19 @@ func TestAllocatorUsedSetReadUnderReservationLock(t *testing.T) {
 	done := make(chan struct{})
 	f.afterActiveRead = func() {
 		if fired.CompareAndSwap(false, true) {
+			// With the lock held the other claim can only finish after this one.
+			free := g.mu.TryLock()
+			if free {
+				g.mu.Unlock()
+			}
 			go func() {
 				defer close(done)
 				other, _ = g.claimDevice(context.Background(), map[string]bool{})
 				f.outside("started", other)
 				g.releaseDevice(other)
 			}()
-			select {
-			case <-done:
-			case <-time.After(200 * time.Millisecond):
+			if free {
+				<-done
 			}
 		}
 	}

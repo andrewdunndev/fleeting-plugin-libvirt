@@ -262,7 +262,7 @@ func TestUpdateRemovesLeaseWhenReapAfterIsUnset(t *testing.T) {
 
 func TestHeartbeatRenewsTheLeaseOrFails(t *testing.T) {
 	fakeProc(t)
-	fastTimers(t)
+	openPort(t)
 	g, f := newGroup(t, leaseConfig(), false)
 	_, _ = g.Increase(context.Background(), 1)
 	var name string

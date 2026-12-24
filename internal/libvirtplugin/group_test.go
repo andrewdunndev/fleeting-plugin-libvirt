@@ -12,7 +12,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/hashicorp/go-hclog"
@@ -40,16 +42,16 @@ func newGroup(t *testing.T, c Config, static bool) (*InstanceGroup, *fakeClient)
 	return g, f
 }
 
-func fastTimers(t *testing.T) {
+// openPort makes every guest's SSH port accept connections.
+func openPort(t *testing.T) {
 	t.Helper()
-	cw, pi, dc := connectWait, pollInterval, dialContext
-	connectWait, pollInterval = 300*time.Millisecond, 5*time.Millisecond
+	orig := dialContext
 	dialContext = func(context.Context, string, string) (net.Conn, error) {
 		c, s := net.Pipe()
 		_ = s.Close()
 		return c, nil
 	}
-	t.Cleanup(func() { connectWait, pollInterval, dialContext = cw, pi, dc })
+	t.Cleanup(func() { dialContext = orig })
 }
 
 func states(t *testing.T, g *InstanceGroup) map[string]provider.State {
@@ -255,7 +257,7 @@ func authorizedFromPEM(t *testing.T, pemKey []byte) string {
 }
 
 func TestGeneratedKeySeedsPublicHalfAndConnectInfoReturnsPrivate(t *testing.T) {
-	fastTimers(t)
+	openPort(t)
 	g, f := newGroup(t, baseConfig(), false)
 	if n, _ := g.Increase(context.Background(), 2); n != 2 {
 		t.Fatal("not created")
@@ -311,7 +313,7 @@ func TestInitRejectsUsernameThatCannotNameACredential(t *testing.T) {
 }
 
 func TestStaticCredentialsSeedNothingAndPassKeyThrough(t *testing.T) {
-	fastTimers(t)
+	openPort(t)
 	f := newFake()
 	g := &InstanceGroup{Config: baseConfig(), connect: func(string) (Client, error) { return f, nil }}
 	_, err := g.Init(context.Background(), hclog.NewNullLogger(), provider.Settings{ConnectorConfig: provider.ConnectorConfig{
@@ -533,91 +535,8 @@ func TestCreateFinishingDuringUpdateIsNotReaped(t *testing.T) {
 }
 
 func TestConnectInfoWaitsForGuestAgent(t *testing.T) {
-	fastTimers(t)
-	g, f := newGroup(t, baseConfig(), false)
-	_, _ = g.Increase(context.Background(), 1)
-	var name string
-	for n := range f.domains {
-		name = n
-	}
-	f.agentErr = errors.New("agent not connected")
-	go func() {
-		time.Sleep(40 * time.Millisecond)
-		f.mu.Lock()
-		f.agentErr = nil
-		f.addrs = []string{"127.0.0.1", "fe80::1", "fd00::5", "10.9.8.7"}
-		f.mu.Unlock()
-	}()
-	info, err := g.ConnectInfo(context.Background(), name)
-	if err != nil || info.InternalAddr != "10.9.8.7" || info.ExternalAddr != "10.9.8.7" || info.ID != name {
-		t.Fatalf("%+v %v", info, err)
-	}
-}
-
-func TestConnectInfoUsesAgentAddressOverLease(t *testing.T) {
-	fastTimers(t)
-	g, f := newGroup(t, baseConfig(), false)
-	_, _ = g.Increase(context.Background(), 1)
-	var name string
-	for n := range f.domains {
-		name = n
-	}
-	f.leaseAddrs = []string{"10.5.5.5"}
-	info, err := g.ConnectInfo(context.Background(), name)
-	if err != nil || info.InternalAddr != "10.1.2.3" {
-		t.Fatalf("%+v %v", info, err)
-	}
-}
-
-func TestConnectInfoFallsBackToLease(t *testing.T) {
-	for _, agent := range []error{errors.New("agent not connected"), nil} {
-		fastTimers(t)
-		g, f := newGroup(t, baseConfig(), false)
-		_, _ = g.Increase(context.Background(), 1)
-		var name string
-		for n := range f.domains {
-			name = n
-		}
-		f.agentErr = agent
-		if agent == nil {
-			f.addrs = []string{"127.0.0.1", "fe80::1"}
-		}
-		f.leaseAddrs = []string{"10.5.5.5"}
-		info, err := g.ConnectInfo(context.Background(), name)
-		if err != nil || info.InternalAddr != "10.5.5.5" || info.ExternalAddr != "10.5.5.5" {
-			t.Fatalf("agent=%v: %+v %v", agent, info, err)
-		}
-		if err := g.Heartbeat(context.Background(), name); err != nil {
-			t.Fatalf("heartbeat: %v", err)
-		}
-	}
-}
-
-func TestConnectInfoIgnoresUnusableLeaseAddresses(t *testing.T) {
-	fastTimers(t)
-	g, f := newGroup(t, baseConfig(), false)
-	_, _ = g.Increase(context.Background(), 1)
-	var name string
-	for n := range f.domains {
-		name = n
-	}
-	f.agentErr = errors.New("agent not connected")
-	f.leaseAddrs = []string{"127.0.0.1", "fe80::1"}
-	if info, err := g.ConnectInfo(context.Background(), name); err == nil {
-		t.Fatalf("used an unusable lease address %q", info.InternalAddr)
-	}
-}
-
-func TestConnectInfoErrorCarriesTheAgentAndLeaseState(t *testing.T) {
-	fastTimers(t)
-	for _, tc := range []struct {
-		leaseErr error
-		leases   []string
-		want     string
-	}{
-		{leaseErr: errors.New("lease lookup refused"), want: "agent not connected; leases: lease lookup refused"},
-		{leases: []string{"fe80::1"}, want: "agent not connected; leases: no usable lease"},
-	} {
+	synctest.Test(t, func(t *testing.T) {
+		openPort(t)
 		g, f := newGroup(t, baseConfig(), false)
 		_, _ = g.Increase(context.Background(), 1)
 		var name string
@@ -625,108 +544,200 @@ func TestConnectInfoErrorCarriesTheAgentAndLeaseState(t *testing.T) {
 			name = n
 		}
 		f.agentErr = errors.New("agent not connected")
-		f.leaseErr, f.leaseAddrs = tc.leaseErr, tc.leases
-		_, err := g.ConnectInfo(context.Background(), name)
-		if err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Fatalf("err = %v, want it to contain %q", err, tc.want)
+		go func() {
+			time.Sleep(connectWait - 1500*time.Millisecond)
+			f.mu.Lock()
+			f.agentErr = nil
+			f.addrs = []string{"127.0.0.1", "fe80::1", "fd00::5", "10.9.8.7"}
+			f.mu.Unlock()
+		}()
+		info, err := g.ConnectInfo(context.Background(), name)
+		if err != nil || info.InternalAddr != "10.9.8.7" || info.ExternalAddr != "10.9.8.7" || info.ID != name {
+			t.Fatalf("%+v %v", info, err)
 		}
-	}
+	})
+}
+
+func TestConnectInfoUsesAgentAddressOverLease(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		openPort(t)
+		g, f := newGroup(t, baseConfig(), false)
+		_, _ = g.Increase(context.Background(), 1)
+		var name string
+		for n := range f.domains {
+			name = n
+		}
+		f.leaseAddrs = []string{"10.5.5.5"}
+		info, err := g.ConnectInfo(context.Background(), name)
+		if err != nil || info.InternalAddr != "10.1.2.3" {
+			t.Fatalf("%+v %v", info, err)
+		}
+	})
+}
+
+func TestConnectInfoFallsBackToLease(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, agent := range []error{errors.New("agent not connected"), nil} {
+			openPort(t)
+			g, f := newGroup(t, baseConfig(), false)
+			_, _ = g.Increase(context.Background(), 1)
+			var name string
+			for n := range f.domains {
+				name = n
+			}
+			f.agentErr = agent
+			if agent == nil {
+				f.addrs = []string{"127.0.0.1", "fe80::1"}
+			}
+			f.leaseAddrs = []string{"10.5.5.5"}
+			info, err := g.ConnectInfo(context.Background(), name)
+			if err != nil || info.InternalAddr != "10.5.5.5" || info.ExternalAddr != "10.5.5.5" {
+				t.Fatalf("agent=%v: %+v %v", agent, info, err)
+			}
+			if err := g.Heartbeat(context.Background(), name); err != nil {
+				t.Fatalf("heartbeat: %v", err)
+			}
+		}
+	})
+}
+
+func TestConnectInfoIgnoresUnusableLeaseAddresses(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		openPort(t)
+		g, f := newGroup(t, baseConfig(), false)
+		_, _ = g.Increase(context.Background(), 1)
+		var name string
+		for n := range f.domains {
+			name = n
+		}
+		f.agentErr = errors.New("agent not connected")
+		f.leaseAddrs = []string{"127.0.0.1", "fe80::1"}
+		if info, err := g.ConnectInfo(context.Background(), name); err == nil {
+			t.Fatalf("used an unusable lease address %q", info.InternalAddr)
+		}
+	})
+}
+
+func TestConnectInfoErrorCarriesTheAgentAndLeaseState(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		openPort(t)
+		for _, tc := range []struct {
+			leaseErr error
+			leases   []string
+			want     string
+		}{
+			{leaseErr: errors.New("lease lookup refused"), want: "agent not connected; leases: lease lookup refused"},
+			{leases: []string{"fe80::1"}, want: "agent not connected; leases: no usable lease"},
+		} {
+			g, f := newGroup(t, baseConfig(), false)
+			_, _ = g.Increase(context.Background(), 1)
+			var name string
+			for n := range f.domains {
+				name = n
+			}
+			f.agentErr = errors.New("agent not connected")
+			f.leaseErr, f.leaseAddrs = tc.leaseErr, tc.leases
+			_, err := g.ConnectInfo(context.Background(), name)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
+			}
+		}
+	})
 }
 
 func TestConnectInfoIsBoundedAndNamesTheFix(t *testing.T) {
-	fastTimers(t)
-	g, f := newGroup(t, baseConfig(), false)
-	_, _ = g.Increase(context.Background(), 1)
-	var name string
-	for n := range f.domains {
-		name = n
-	}
-	f.agentErr = errors.New("agent not connected")
-	f.leaseErr = errors.New("no lease")
-	start := time.Now()
-	_, err := g.ConnectInfo(context.Background(), name)
-	if err == nil || !strings.Contains(err.Error(), "qemu-guest-agent") || time.Since(start) > 5*time.Second {
-		t.Fatalf("err=%v after %s", err, time.Since(start))
-	}
+	synctest.Test(t, func(t *testing.T) {
+		openPort(t)
+		g, f := newGroup(t, baseConfig(), false)
+		_, _ = g.Increase(context.Background(), 1)
+		var name string
+		for n := range f.domains {
+			name = n
+		}
+		f.agentErr = errors.New("agent not connected")
+		f.leaseErr = errors.New("no lease")
+		start := time.Now()
+		_, err := g.ConnectInfo(context.Background(), name)
+		if err == nil || !strings.Contains(err.Error(), "qemu-guest-agent") || time.Since(start) != connectWait {
+			t.Fatalf("err=%v after %s", err, time.Since(start))
+		}
+	})
 }
 
 func TestConnectInfoWaitsForSSHPort(t *testing.T) {
-	fastTimers(t)
-	g, f := newGroup(t, baseConfig(), false)
-	_, _ = g.Increase(context.Background(), 1)
-	var name string
-	for n := range f.domains {
-		name = n
-	}
-	var mu sync.Mutex
-	var tries int
-	var dialed string
-	dialContext = func(_ context.Context, _, addr string) (net.Conn, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		tries++
-		dialed = addr
-		if tries < 4 {
-			return nil, errors.New("refused")
+	synctest.Test(t, func(t *testing.T) {
+		openPort(t)
+		g, f := newGroup(t, baseConfig(), false)
+		_, _ = g.Increase(context.Background(), 1)
+		var name string
+		for n := range f.domains {
+			name = n
 		}
-		c, s := net.Pipe()
-		_ = s.Close()
-		return c, nil
-	}
-	info, err := g.ConnectInfo(context.Background(), name)
-	mu.Lock()
-	defer mu.Unlock()
-	if err != nil || info.InternalAddr != "10.1.2.3" || tries != 4 || dialed != "10.1.2.3:22" {
-		t.Fatalf("info=%+v err=%v tries=%d dialed=%q", info, err, tries, dialed)
-	}
+		var tries int
+		var dialed string
+		dialContext = func(_ context.Context, _, addr string) (net.Conn, error) {
+			tries++
+			dialed = addr
+			if tries < 4 {
+				return nil, errors.New("refused")
+			}
+			c, s := net.Pipe()
+			_ = s.Close()
+			return c, nil
+		}
+		start := time.Now()
+		info, err := g.ConnectInfo(context.Background(), name)
+		if err != nil || info.InternalAddr != "10.1.2.3" || tries != 4 || dialed != "10.1.2.3:22" || time.Since(start) != 3*pollInterval {
+			t.Fatalf("info=%+v err=%v tries=%d dialed=%q after %s", info, err, tries, dialed, time.Since(start))
+		}
+	})
 }
 
 func TestConnectInfoFailsWhenSSHPortNeverOpens(t *testing.T) {
-	fastTimers(t)
-	g, f := newGroup(t, baseConfig(), false)
-	_, _ = g.Increase(context.Background(), 1)
-	var name string
-	for n := range f.domains {
-		name = n
-	}
-	dialContext = func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("refused") }
-	start := time.Now()
-	_, err := g.ConnectInfo(context.Background(), name)
-	if err == nil || !strings.Contains(err.Error(), "ssh port") || time.Since(start) > 3*time.Second {
-		t.Fatalf("err=%v after %s", err, time.Since(start))
-	}
+	synctest.Test(t, func(t *testing.T) {
+		openPort(t)
+		g, f := newGroup(t, baseConfig(), false)
+		_, _ = g.Increase(context.Background(), 1)
+		var name string
+		for n := range f.domains {
+			name = n
+		}
+		dialContext = func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("refused") }
+		start := time.Now()
+		_, err := g.ConnectInfo(context.Background(), name)
+		if err == nil || !strings.Contains(err.Error(), "ssh port") || time.Since(start) != connectWait {
+			t.Fatalf("err=%v after %s", err, time.Since(start))
+		}
+	})
 }
 
 func TestConnectInfoHonoursContext(t *testing.T) {
-	cw := connectWait
-	connectWait = time.Minute
-	t.Cleanup(func() { connectWait = cw })
-	g, f := newGroup(t, baseConfig(), false)
-	_, _ = g.Increase(context.Background(), 1)
-	var name string
-	for n := range f.domains {
-		name = n
-	}
-	f.agentErr = errors.New("agent not connected")
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	start := time.Now()
-	if _, err := g.ConnectInfo(ctx, name); err == nil || time.Since(start) > 5*time.Second {
-		t.Fatalf("err=%v after %s", err, time.Since(start))
-	}
+	synctest.Test(t, func(t *testing.T) {
+		g, f := newGroup(t, baseConfig(), false)
+		_, _ = g.Increase(context.Background(), 1)
+		var name string
+		for n := range f.domains {
+			name = n
+		}
+		f.agentErr = errors.New("agent not connected")
+		ctx, cancel := context.WithTimeout(context.Background(), connectWait/2)
+		defer cancel()
+		start := time.Now()
+		if _, err := g.ConnectInfo(ctx, name); !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != connectWait/2 {
+			t.Fatalf("err=%v after %s", err, time.Since(start))
+		}
+	})
 }
 
 func TestConnectInfoFailsFastForMissingDomain(t *testing.T) {
-	fastTimers(t)
-	cw := connectWait
-	connectWait = time.Minute
-	t.Cleanup(func() { connectWait = cw })
-	g, _ := newGroup(t, baseConfig(), false)
-	start := time.Now()
-	_, err := g.ConnectInfo(context.Background(), "job-gone")
-	if !errors.Is(err, ErrNotFound) || time.Since(start) > time.Second {
-		t.Fatalf("err=%v after %s", err, time.Since(start))
-	}
+	synctest.Test(t, func(t *testing.T) {
+		g, _ := newGroup(t, baseConfig(), false)
+		start := time.Now()
+		_, err := g.ConnectInfo(context.Background(), "job-gone")
+		if !errors.Is(err, ErrNotFound) || time.Since(start) != 0 {
+			t.Fatalf("err=%v after %s", err, time.Since(start))
+		}
+	})
 }
 
 func TestHeartbeatNeedsRunningDomainAndOpenPort(t *testing.T) {
@@ -896,22 +907,25 @@ func TestPickAddress(t *testing.T) {
 }
 
 func TestLockWaitHonoursContext(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "lock")
-	unlock, err := acquireLock(context.Background(), path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	if _, err := acquireLock(ctx, path); err == nil {
-		t.Fatal("second holder got the lock")
-	}
-	unlock()
-	u2, err := acquireLock(context.Background(), path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	u2()
+	synctest.Test(t, func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "lock")
+		unlock, err := acquireLock(context.Background(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), lockTimeout/2)
+		defer cancel()
+		start := time.Now()
+		if _, err := acquireLock(ctx, path); !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != lockTimeout/2 {
+			t.Fatalf("err=%v after %s", err, time.Since(start))
+		}
+		unlock()
+		u2, err := acquireLock(context.Background(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u2()
+	})
 }
 
 type lockSwitchClient struct {
@@ -928,69 +942,78 @@ func (c *lockSwitchClient) CreateDomain(ctx context.Context, xml string) error {
 }
 
 func TestLockTimeoutAfterProgressReturnsCount(t *testing.T) {
-	old := lockTimeout
-	lockTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { lockTimeout = old })
-	dir := t.TempDir()
-	held := filepath.Join(dir, "held")
-	unlock, err := acquireLock(context.Background(), held)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer unlock()
-	c := baseConfig()
-	c.LockFile = filepath.Join(dir, "free")
-	f := newFake()
-	cl := &lockSwitchClient{fakeClient: f, held: held}
-	g := &InstanceGroup{Config: c, connect: func(string) (Client, error) { return cl, nil }}
-	cl.g = g
-	if _, err := g.Init(context.Background(), hclog.NewNullLogger(), provider.Settings{}); err != nil {
-		t.Fatal(err)
-	}
-	start := time.Now()
-	n, err := g.Increase(context.Background(), 3)
-	if n != 1 || err != nil || time.Since(start) > 2*lockTimeout+lockTimeout/2 {
-		t.Fatalf("Increase = %d, %v after %s", n, err, time.Since(start))
-	}
-	if len(f.domains) != 1 {
-		t.Fatalf("domains = %d, want 1", len(f.domains))
-	}
+	synctest.Test(t, func(t *testing.T) {
+		dir := t.TempDir()
+		held := filepath.Join(dir, "held")
+		unlock, err := acquireLock(context.Background(), held)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer unlock()
+		c := baseConfig()
+		c.LockFile = filepath.Join(dir, "free")
+		f := newFake()
+		cl := &lockSwitchClient{fakeClient: f, held: held}
+		g := &InstanceGroup{Config: c, connect: func(string) (Client, error) { return cl, nil }}
+		cl.g = g
+		if _, err := g.Init(context.Background(), hclog.NewNullLogger(), provider.Settings{}); err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		n, err := g.Increase(context.Background(), 3)
+		if n != 1 || err != nil || time.Since(start) != lockTimeout {
+			t.Fatalf("Increase = %d, %v after %s", n, err, time.Since(start))
+		}
+		if len(f.domains) != 1 {
+			t.Fatalf("domains = %d, want 1", len(f.domains))
+		}
+	})
 }
 
 func TestLockTimeoutRefusesIncrease(t *testing.T) {
-	old := lockTimeout
-	lockTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { lockTimeout = old })
-	c := baseConfig()
-	c.LockFile = filepath.Join(t.TempDir(), "lock")
-	g, f := newGroup(t, c, false)
-	unlock, err := acquireLock(context.Background(), c.LockFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	start := time.Now()
-	n, err := g.Increase(context.Background(), 3)
-	if n != 0 || !errors.Is(err, errLockTimedOut) || time.Since(start) > 2*lockTimeout+lockTimeout/2 {
-		t.Fatalf("Increase = %d, %v after %s", n, err, time.Since(start))
-	}
-	if len(f.volumes) != 0 || len(f.domains) != 0 {
-		t.Fatal("timed-out wait created resources")
-	}
-	unlock()
-	if n, err := g.Increase(context.Background(), 1); n != 1 || err != nil {
-		t.Fatalf("after release Increase = %d, %v", n, err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		c := baseConfig()
+		c.LockFile = filepath.Join(t.TempDir(), "lock")
+		g, f := newGroup(t, c, false)
+		unlock, err := acquireLock(context.Background(), c.LockFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		n, err := g.Increase(context.Background(), 3)
+		if n != 0 || !errors.Is(err, errLockTimedOut) || time.Since(start) != lockTimeout {
+			t.Fatalf("Increase = %d, %v after %s", n, err, time.Since(start))
+		}
+		if len(f.volumes) != 0 || len(f.domains) != 0 {
+			t.Fatal("timed-out wait created resources")
+		}
+		unlock()
+		if n, err := g.Increase(context.Background(), 1); n != 1 || err != nil {
+			t.Fatalf("after release Increase = %d, %v", n, err)
+		}
+	})
 }
 
+// The command and its children are real processes, so this test waits in real
+// time. The background child redirects its output, so that only the pipe it holds
+// open for writing tells whether it outlived the kill.
 func TestHungAdmitCommandIsKilledAndReleasesLock(t *testing.T) {
 	old := admitTimeout
 	admitTimeout = 200 * time.Millisecond
 	t.Cleanup(func() { admitTimeout = old })
 	dir := t.TempDir()
-	marker := filepath.Join(dir, "child-survived")
+	held := filepath.Join(dir, "held")
+	if err := syscall.Mkfifo(held, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fd, err := syscall.Open(held, syscall.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Close(fd) })
 	c := baseConfig()
 	c.LockFile = filepath.Join(dir, "lock")
-	c.AdmitCommand = fmt.Sprintf("(sleep 1; touch %s) & sleep 30", marker)
+	c.AdmitCommand = "sleep 20 >" + held + " 2>&1 & sleep 30"
 	g, f := newGroup(t, c, false)
 	start := time.Now()
 	n, err := g.Increase(context.Background(), 1)
@@ -1008,9 +1031,15 @@ func TestHungAdmitCommandIsKilledAndReleasesLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	unlock()
-	time.Sleep(1500 * time.Millisecond)
-	if _, err := os.Stat(marker); err == nil {
-		t.Fatal("admit_command child outlived its kill")
+	// A read finds the end of the pipe once no process holds it for writing.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		n, err := syscall.Read(fd, make([]byte, 1))
+		if n == 0 && err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("admit_command child outlived its kill: read %d, %v", n, err)
+		}
 	}
 }
 
@@ -1024,35 +1053,37 @@ func openFDs(t *testing.T) int {
 }
 
 func TestLockReleaseAndCancelledWaitCloseTheirDescriptor(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "lock")
-	before := openFDs(t)
-	for range 5 {
+	synctest.Test(t, func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "lock")
+		before := openFDs(t)
+		for range 5 {
+			unlock, err := acquireLock(context.Background(), path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			unlock()
+		}
+		if got := openFDs(t); got != before {
+			t.Fatalf("release leaked descriptors: %d -> %d", before, got)
+		}
 		unlock, err := acquireLock(context.Background(), path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		unlock()
-	}
-	if got := openFDs(t); got != before {
-		t.Fatalf("release leaked descriptors: %d -> %d", before, got)
-	}
-	unlock, err := acquireLock(context.Background(), path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	held := openFDs(t)
-	for range 5 {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-		_, err := acquireLock(ctx, path)
-		cancel()
-		if err == nil {
-			t.Fatal("got a held lock")
+		held := openFDs(t)
+		for range 5 {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			_, err := acquireLock(ctx, path)
+			cancel()
+			if err == nil {
+				t.Fatal("got a held lock")
+			}
 		}
-	}
-	if got := openFDs(t); got != held {
-		t.Fatalf("cancelled wait leaked descriptors: %d -> %d", held, got)
-	}
-	unlock()
+		if got := openFDs(t); got != held {
+			t.Fatalf("cancelled wait leaked descriptors: %d -> %d", held, got)
+		}
+		unlock()
+	})
 }
 
 func TestIncreaseWithCancelledContextCreatesNothing(t *testing.T) {
@@ -1636,65 +1667,67 @@ func TestNWFilterReachesDomainXML(t *testing.T) {
 	}
 }
 
-func TestRefusalBackoffHoldsAndGrows(t *testing.T) {
-	old, oldMax := refusalBackoff, refusalBackoffMax
-	refusalBackoff, refusalBackoffMax = 200*time.Millisecond, 500*time.Millisecond
-	t.Cleanup(func() { refusalBackoff, refusalBackoffMax = old, oldMax })
+// productionBackoff undoes TestMain's zero back-off for one test.
+func productionBackoff(t *testing.T) {
+	t.Helper()
+	old := refusalBackoff
+	refusalBackoff = 15 * time.Second
+	t.Cleanup(func() { refusalBackoff = old })
+}
+
+func TestHeldRefusalDoesNotRunAdmitCommand(t *testing.T) {
+	productionBackoff(t)
 	dir := t.TempDir()
 	runs := filepath.Join(dir, "runs")
 	c := baseConfig()
-	c.AdmitCommand = `echo x >> ` + runs + `; ` + `[ -f ` + filepath.Join(dir, "ok") + ` ]`
+	c.AdmitCommand = "echo x >> " + runs + "; false"
 	c.LockFile = filepath.Join(dir, "lock")
-	g, f := newGroup(t, c, false)
-	count := func() int {
-		b, _ := os.ReadFile(runs)
-		return strings.Count(string(b), "x")
-	}
-
-	if n, err := g.Increase(context.Background(), 1); n != 0 || !errors.Is(err, errAdmissionRefused) {
-		t.Fatalf("first Increase = %d, %v", n, err)
-	}
-	for i := 0; i < 3; i++ {
-		if n, err := g.Increase(context.Background(), 1); n != 0 || !errors.Is(err, errAdmissionRefused) {
-			t.Fatalf("held Increase = %d, %v", n, err)
+	g, _ := newGroup(t, c, false)
+	for i := range 4 {
+		n, err := g.Increase(context.Background(), 1)
+		if n != 0 || !errors.Is(err, errAdmissionRefused) || strings.Contains(err.Error(), "held for") != (i > 0) {
+			t.Fatalf("Increase %d = %d, %v", i, n, err)
 		}
 	}
-	if got := count(); got != 1 {
-		t.Fatalf("admit_command ran %d times inside the window", got)
-	}
-
-	time.Sleep(250 * time.Millisecond)
-	if _, err := g.Increase(context.Background(), 1); !errors.Is(err, errAdmissionRefused) || count() != 2 {
-		t.Fatalf("after the window: err=%v runs=%d", err, count())
-	}
-	// The second window is twice the first: still held at 300ms.
-	time.Sleep(300 * time.Millisecond)
-	if _, err := g.Increase(context.Background(), 1); !errors.Is(err, errAdmissionRefused) || count() != 2 {
-		t.Fatalf("window did not grow: err=%v runs=%d", err, count())
-	}
-
-	time.Sleep(200 * time.Millisecond)
-	if err := os.WriteFile(filepath.Join(dir, "ok"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if n, err := g.Increase(context.Background(), 1); n != 1 || err != nil {
-		t.Fatalf("after admit: %d, %v", n, err)
-	}
-	if len(f.domains) != 1 {
-		t.Fatalf("domains = %d", len(f.domains))
-	}
-	g.mu.Lock()
-	steps, held := g.holdSteps, g.held
-	g.mu.Unlock()
-	if steps != 0 || held != nil {
-		t.Fatalf("success did not reset: steps=%d held=%v", steps, held)
+	if b, _ := os.ReadFile(runs); strings.Count(string(b), "x") != 1 {
+		t.Fatalf("admit_command ran %q inside the window, want once", b)
 	}
 }
 
+func TestRefusalBackoffHoldsAndGrows(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		productionBackoff(t)
+		f := pciHost()
+		g := startPool(t, f, devA)
+		// refusedFor makes one refused attempt, checks that the next is made
+		// only once the window has passed, and leaves the clock at its end.
+		refusedFor := func(window time.Duration) {
+			t.Helper()
+			f.activeReads = 0
+			if n, err := g.Increase(context.Background(), 1); n != 0 || !errors.Is(err, errNoDevice) || f.activeReads != 1 {
+				t.Fatalf("Increase = %d, %v after %d device reads", n, err, f.activeReads)
+			}
+			time.Sleep(window - time.Nanosecond)
+			if n, err := g.Increase(context.Background(), 1); n != 0 || !errors.Is(err, errNoDevice) || f.activeReads != 1 {
+				t.Fatalf("not held for %s: Increase = %d, %v after %d device reads", window, n, err, f.activeReads)
+			}
+			time.Sleep(time.Nanosecond)
+		}
+		f.outside("lab", devA)
+		refusedFor(refusalBackoff)
+		refusedFor(2 * refusalBackoff)
+		refusedFor(4 * refusalBackoff)
+		f.drop("lab")
+		if n, err := g.Increase(context.Background(), 1); n != 1 || err != nil {
+			t.Fatalf("after the device came free: %d, %v", n, err)
+		}
+		// The pool is used up now, and the success started the windows over.
+		refusedFor(refusalBackoff)
+	})
+}
+
 func TestRefusalAfterCreateStillHolds(t *testing.T) {
-	old, oldMax := refusalBackoff, refusalBackoffMax
-	refusalBackoff, refusalBackoffMax = time.Hour, time.Hour
-	t.Cleanup(func() { refusalBackoff, refusalBackoffMax = old, oldMax })
+	productionBackoff(t)
 	dir := t.TempDir()
 	c := baseConfig()
 	// The first run admits, every later one refuses.
@@ -1710,19 +1743,19 @@ func TestRefusalAfterCreateStillHolds(t *testing.T) {
 }
 
 func TestRefusalBackoffDoublesToCap(t *testing.T) {
-	old, oldMax := refusalBackoff, refusalBackoffMax
-	refusalBackoff, refusalBackoffMax = 15*time.Second, 5*time.Minute
-	t.Cleanup(func() { refusalBackoff, refusalBackoffMax = old, oldMax })
-	g, _ := newGroup(t, baseConfig(), false)
-	var got []time.Duration
-	for range 7 {
-		g.holdRefusals(errAdmissionRefused)
-		got = append(got, time.Until(g.holdUntil).Round(time.Second))
-	}
-	want := []time.Duration{15, 30, 60, 120, 240, 300, 300}
-	for i, w := range want {
-		if got[i] != w*time.Second {
-			t.Fatalf("window %d = %v, want %v", i, got[i], w*time.Second)
+	synctest.Test(t, func(t *testing.T) {
+		productionBackoff(t)
+		g, _ := newGroup(t, baseConfig(), false)
+		var got []time.Duration
+		for range 7 {
+			g.holdRefusals(errAdmissionRefused)
+			got = append(got, time.Until(g.holdUntil))
 		}
-	}
+		want := []time.Duration{15, 30, 60, 120, 240, 300, 300}
+		for i, w := range want {
+			if got[i] != w*time.Second {
+				t.Fatalf("window %d = %v, want %v", i, got[i], w*time.Second)
+			}
+		}
+	})
 }

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/hashicorp/go-hclog"
@@ -113,22 +114,24 @@ func TestMemoryBudgetCountsOwnInstancesAcrossRestart(t *testing.T) {
 }
 
 func TestMemoryBudgetHoldsAcrossPluginsSharingALock(t *testing.T) {
-	c := budgetConfig(t, "/machine/ci", map[string]int{"/machine/ci": 5120})
-	a, f := newGroup(t, c, false)
-	f.createDelay = 150 * time.Millisecond
-	c.NamePrefix = "other-"
-	b := &InstanceGroup{Config: c, connect: func(string) (Client, error) { return f, nil }}
-	if _, err := b.Init(context.Background(), hclog.NewNullLogger(), provider.Settings{}); err != nil {
-		t.Fatal(err)
-	}
-	var wg sync.WaitGroup
-	for _, g := range []*InstanceGroup{a, b} {
-		wg.Go(func() { _, _ = g.Increase(context.Background(), 1) })
-	}
-	wg.Wait()
-	if len(f.domains) != 1 {
-		t.Fatalf("%d domains started, want 1", len(f.domains))
-	}
+	synctest.Test(t, func(t *testing.T) {
+		c := budgetConfig(t, "/machine/ci", map[string]int{"/machine/ci": 5120})
+		a, f := newGroup(t, c, false)
+		f.createDelay = 150 * time.Millisecond
+		c.NamePrefix = "other-"
+		b := &InstanceGroup{Config: c, connect: func(string) (Client, error) { return f, nil }}
+		if _, err := b.Init(context.Background(), hclog.NewNullLogger(), provider.Settings{}); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		for _, g := range []*InstanceGroup{a, b} {
+			wg.Go(func() { _, _ = g.Increase(context.Background(), 1) })
+		}
+		wg.Wait()
+		if len(f.domains) != 1 {
+			t.Fatalf("%d domains started, want 1", len(f.domains))
+		}
+	})
 }
 
 func TestReservedHostMemory(t *testing.T) {
@@ -213,27 +216,27 @@ func TestLargestMemoryIsNotReadAsZero(t *testing.T) {
 }
 
 func TestMemoryRefusalHoldsFlat(t *testing.T) {
-	old := refusalBackoff
-	refusalBackoff = 15 * time.Second
-	t.Cleanup(func() { refusalBackoff = old })
-	g, f := newGroup(t, budgetConfig(t, "/machine/ci", map[string]int{"/machine/ci": 5120}), false)
-	f.addDomain("x", "/machine/ci", 2048)
-	for i := range 3 {
-		if _, err := g.Increase(context.Background(), 1); !errors.Is(err, errNoMemory) || strings.Contains(err.Error(), "held for") {
-			t.Fatalf("refusal %d: %v", i, err)
+	synctest.Test(t, func(t *testing.T) {
+		productionBackoff(t)
+		g, f := newGroup(t, budgetConfig(t, "/machine/ci", map[string]int{"/machine/ci": 5120}), false)
+		f.addDomain("x", "/machine/ci", 2048)
+		for i := range 3 {
+			if _, err := g.Increase(context.Background(), 1); !errors.Is(err, errNoMemory) || strings.Contains(err.Error(), "held for") {
+				t.Fatalf("refusal %d: %v", i, err)
+			}
+			if got := time.Until(g.holdUntil); got != refusalBackoff {
+				t.Fatalf("window %d = %v, want %v", i, got, refusalBackoff)
+			}
+			if _, err := g.Increase(context.Background(), 1); err == nil || !strings.Contains(err.Error(), "held for") {
+				t.Fatalf("not held: %v", err)
+			}
+			time.Sleep(refusalBackoff)
 		}
-		if got := time.Until(g.holdUntil).Round(time.Second); got != refusalBackoff {
-			t.Fatalf("window %d = %v, want %v", i, got, refusalBackoff)
+		g.holdRefusals(errAdmissionRefused)
+		if got := time.Until(g.holdUntil); got != refusalBackoff {
+			t.Fatalf("memory refusals lengthened the next hold to %v", got)
 		}
-		if _, err := g.Increase(context.Background(), 1); err == nil || !strings.Contains(err.Error(), "held for") {
-			t.Fatalf("not held: %v", err)
-		}
-		g.holdUntil = time.Time{}
-	}
-	g.holdRefusals(errAdmissionRefused)
-	if got := time.Until(g.holdUntil).Round(time.Second); got != refusalBackoff {
-		t.Fatalf("memory refusals lengthened the next hold to %v", got)
-	}
+	})
 }
 
 func TestAdmitCommandRunsOnlyOnceMemoryFits(t *testing.T) {
