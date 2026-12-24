@@ -209,14 +209,17 @@ exists. It prints a line per VM removed and per VM of the plugin that has no
 lease, and exits 1 when it could not judge or remove one. Run it from the shipped
 [service](examples/fleeting-plugin-libvirt-reap.service) and
 [timer](examples/fleeting-plugin-libvirt-reap.timer): one timer serves every
-runner entry and scale set on the host. Set the plugin version in the service,
-then install both as user units of a lingering account in the `libvirt` group,
-since an SELinux host refuses a system service on the libvirt socket. Use another
-account than forgehand's, or one dead user manager stops both.
+runner entry and scale set on the host. Install both as user units of a lingering
+account in the `libvirt` group, since an SELinux host refuses a system service on
+the libvirt socket. Use another account than forgehand's, or one dead user manager
+stops both. That account installs its own copy of the plugin, because only the
+account that ran fleeting-artifact can read what it installed. For a new version,
+install it the same way and change the version in the service.
 
 ```
 sudo useradd --system --create-home --home-dir /var/srv/vm-reap --groups libvirt vm-reap
 sudo loginctl enable-linger vm-reap
+sudo -H -u vm-reap fleeting-artifact install registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.3.0
 sudo -u vm-reap mkdir -p ~vm-reap/.config/systemd/user
 sudo install -o vm-reap -m 0644 fleeting-plugin-libvirt-reap.service fleeting-plugin-libvirt-reap.timer ~vm-reap/.config/systemd/user/
 sudo -u vm-reap XDG_RUNTIME_DIR=/run/user/$(id -u vm-reap) systemctl --user enable --now fleeting-plugin-libvirt-reap.timer
@@ -236,6 +239,10 @@ daemon: it stops a runner that has started no job within `listen_timeout` plus
 `idle_timeout` plus 5 minutes, 13 minutes by default. An older forgehand leaves
 such a runner listening, and a job that starts late can be cut off by the reaper.
 If you raise those timeouts, raise `reap_after` with them.
+
+Before you go back to a plugin older than 0.3.0, disable the timer, and leave it
+off while that version runs. An older plugin takes over VMs that carry a lease but
+does not renew it, so the reaper would remove them while the daemon still uses them.
 
 What it does not cover:
 
