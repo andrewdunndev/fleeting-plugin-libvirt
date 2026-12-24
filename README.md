@@ -73,33 +73,18 @@ The docker-autoscaler executor needs a docker CLI in the guest image. On a podma
 
 ## Use with forgehand
 
+Start from forgehand's [example config](https://gitlab.com/dunn.dev/forgehand/-/blob/main/examples/forgehand.toml),
+which has every required key. The plugin's part of a scale set is:
+
 ```toml
-[[scalesets]]
-name = "example"
-url = "https://github.com/owner/repo"
-labels = ["self-hosted", "example"]
-
-[scalesets.github_app]
-client_id = "Iv1.0000000000000000"
-installation_id = 12345678
-private_key_path = "/run/credentials/forgehand.service/app.pem"
-
-[scalesets.runner]
-dir = "/opt/actions-runner"
-
 [scalesets.autoscaler]
 plugin = "registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.3"
-max_instances = 4
 
 [scalesets.autoscaler.plugin_config]
 pool_name = "images"
 base_volume_name = "golden.qcow2"
 name_prefix = "forgehand-"
 firmware = "bios"
-
-[scalesets.autoscaler.connector_config]
-protocol = "ssh"
-username = "runner"
 ```
 
 `name_prefix` must differ from every other plugin instance on the same libvirt, meaning each `[[runners]]` entry and each forgehand scale set.
