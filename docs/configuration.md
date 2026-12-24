@@ -21,7 +21,7 @@ These keys go in `[runners.autoscaler.plugin_config]` for GitLab Runner, or `[sc
 | `uri` | `qemu:///system` | address of the local libvirt; see [Another libvirt socket](#another-libvirt-socket) |
 | `resource_partition` | none | partition that the VMs run in, such as `/machine/ci`; it must exist |
 | `lock_file` | none | file that lets several plugin processes create VMs one at a time; see [Limits for several runners](#limits-for-several-runners) |
-| `memory_budget_mib` | none | map of partition to MiB, the most memory for the VMs in it; needs `lock_file` |
+| `memory_budget_mib` | none | map of partition to MiB, the most memory for the VMs in it; `"/"` caps every VM on the server, and an empty name is refused; needs `lock_file` |
 | `memory_overhead_mib` | `1024` | what each VM counts against a budget on top of its memory, for QEMU itself and the disk cache. `0` means the default |
 | `reserved_host_memory_mib` | `0` (off) | memory to keep free on the server; needs `lock_file` |
 | `admit_command` | none | your own check before each VM; needs `lock_file`. See [Your own check](#your-own-check) |
