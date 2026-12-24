@@ -107,7 +107,7 @@ func TestNormalizePCI(t *testing.T) {
 		}
 	}
 	c = baseConfig()
-	c.URI = "qemu:///session"
+	c.URI = "qemu+unix:///session?socket=/run/x"
 	if err := c.normalize(); err != nil {
 		t.Fatalf("session URI refused without pci_devices: %v", err)
 	}

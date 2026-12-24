@@ -17,6 +17,8 @@ Email **andrew@dunn.dev** with the subject line
 I will acknowledge receipt within seven days, then aim to ship a fix or agree a
 disclosure date within thirty days. Please do not open a public issue first.
 
+Until 1.0, only the latest release gets security fixes.
+
 ## In scope
 
 - Destroying or deleting a domain or volume that the plugin did not create under

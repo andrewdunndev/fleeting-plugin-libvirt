@@ -936,6 +936,9 @@ func TestConfigValidation(t *testing.T) {
 		{"admit without lock", func(c *Config) { c.AdmitCommand = "true" }, "lock_file"},
 		{"budget without lock", func(c *Config) { c.MemoryBudgetMiB = map[string]int{"/machine/ci": 8192} }, "memory_budget_mib requires lock_file"},
 		{"reserve without lock", func(c *Config) { c.ReservedHostMemoryMiB = 1 }, "reserved_host_memory_mib requires lock_file"},
+		{"budget of an empty partition name", func(c *Config) {
+			c.LockFile, c.MemoryBudgetMiB = "/run/lock", map[string]int{"": 8192}
+		}, `memory_budget_mib has an empty partition name; write "/"`},
 		{"budget of a partition below", func(c *Config) {
 			c.LockFile, c.MemoryBudgetMiB = "/run/lock", map[string]int{"/machine/ci": 8192, "/machine/ci/forks": 8192}
 		}, `"/machine/ci/forks", but instances start in /machine/ci`},
@@ -968,6 +971,14 @@ func TestConfigValidation(t *testing.T) {
 				t.Fatalf("err=%v, want mention of %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestConfigAcceptsWholeHostBudget(t *testing.T) {
+	c := baseConfig()
+	c.LockFile, c.MemoryBudgetMiB = "/run/lock", map[string]int{"/": 8192}
+	if err := c.normalize(); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -1777,7 +1788,10 @@ func TestURITransport(t *testing.T) {
 	}{
 		{"", ""},
 		{"qemu:///system", ""},
-		{"qemu:///session", ""},
+		{"qemu:///session", "qemu+unix:///session?socket=PATH"},
+		{"qemu+unix:///session", "use qemu:///system"},
+		{"qemu:///session?socket=", "use qemu:///system"},
+		{"qemu+unix:///session?socket=/run/x", ""},
 		{"qemu+unix:///system", ""},
 		{"qemu+unix:///system?socket=/run/libvirt/libvirt-sock", ""},
 		{"qemu+tcp://host/system", "only the local unix socket"},

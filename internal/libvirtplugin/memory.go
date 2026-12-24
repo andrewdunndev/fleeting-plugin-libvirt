@@ -35,6 +35,9 @@ func (c *Config) normalizeMemory() error {
 	partition := cmp.Or(c.ResourcePartition, defaultPartition)
 	need := c.MemoryMiB + c.MemoryOverheadMiB
 	for _, p := range slices.Sorted(maps.Keys(c.MemoryBudgetMiB)) {
+		if p == "" {
+			return errors.New(`plugin_config.memory_budget_mib has an empty partition name; write "/" for a cap on the whole host`)
+		}
 		if !inPartition(partition, p) {
 			return fmt.Errorf("plugin_config.memory_budget_mib names %q, but instances start in %s; name only resource_partition and the partitions above it", p, partition)
 		}
