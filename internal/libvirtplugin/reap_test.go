@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/xml"
 	"errors"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -38,6 +39,7 @@ func TestReapRemovesOnlyExpiredLeasesOfDeadDaemons(t *testing.T) {
 		{"daemon dead, lease valid", &vmLease{Daemon: dead, Expires: testUptime + 1}, false, ""},
 		{"daemon dead, inside the margin", &vmLease{Daemon: dead, Expires: expired + 1}, false, ""},
 		{"daemon dead, past the margin", &vmLease{Daemon: dead, Expires: expired}, true, ""},
+		{"daemon dead, lease without end", &vmLease{Daemon: dead, Expires: math.MaxInt64}, false, ""},
 		{"pid reused", &vmLease{Daemon: reused, Expires: expired}, true, ""},
 		{"zombie", &vmLease{Daemon: zombie, Expires: expired}, true, ""},
 		{"other PID namespace", &vmLease{Daemon: elsewhere, Expires: expired}, false, "another PID namespace"},

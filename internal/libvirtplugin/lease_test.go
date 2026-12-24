@@ -24,7 +24,7 @@ const (
 // fakeProc points procPath at a directory holding our PID namespace, the
 // uptime and the entry of this process's parent, which Init takes for the
 // daemon.
-func fakeProc(t *testing.T) {
+func fakeProc(t testing.TB) {
 	t.Helper()
 	old := procPath
 	procPath = t.TempDir()
@@ -39,14 +39,14 @@ func fakeProc(t *testing.T) {
 	writeStat(t, os.Getppid(), "S", 100)
 }
 
-func setUptime(t *testing.T, s int64) {
+func setUptime(t testing.TB, s int64) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(procPath, "uptime"), fmt.Appendf(nil, "%d.42 1234.56\n", s), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func writeStat(t *testing.T, pid int, state string, start uint64) {
+func writeStat(t testing.TB, pid int, state string, start uint64) {
 	t.Helper()
 	dir := filepath.Join(procPath, strconv.Itoa(pid))
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -136,6 +136,23 @@ func TestInstanceIsLeasedFromCreation(t *testing.T) {
 	for _, d := range f.domains {
 		if d.info.Lease != nil {
 			t.Fatalf("leased without reap_after: %+v", d.info.Lease)
+		}
+	}
+}
+
+func TestRunningDaemonWithUnreadableStatIsNotGone(t *testing.T) {
+	fakeProc(t)
+	d := daemon{PID: os.Getppid(), Start: 12345, PIDNS: testPIDNS}
+	fields := strings.Repeat(" 7", 18)
+	for name, stat := range map[string]string{
+		"no command name":       "1 a S" + fields + " 12345 0 0\n",
+		"cut in the start time": "1 (a) S" + fields + " 123",
+	} {
+		if err := os.WriteFile(filepath.Join(procPath, strconv.Itoa(d.PID), "stat"), []byte(stat), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if gone, err := d.gone(); gone || err == nil || !strings.Contains(err.Error(), "cannot be read") {
+			t.Errorf("%s: gone=%t err=%v", name, gone, err)
 		}
 	}
 }

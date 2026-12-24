@@ -37,7 +37,7 @@ func budgetConfig(t *testing.T, partition string, budget map[string]int) Config 
 	return c
 }
 
-func writeMeminfo(t *testing.T, body string) {
+func writeMeminfo(t testing.TB, body string) {
 	t.Helper()
 	old := meminfoPath
 	meminfoPath = filepath.Join(t.TempDir(), "meminfo")
@@ -181,6 +181,9 @@ func TestUnreadableMemoryFailsCreateWithoutARefusal(t *testing.T) {
 		{"domain memory in another unit", "MemAvailable: 99999999 kB\n", func(f *fakeClient) {
 			f.domains["x"] = &fakeDomain{running: true, xml: "<domain><name>x</name><memory unit='GiB'>1</memory></domain>"}
 		}, `domain "x"`},
+		{"domain with empty memory", "MemAvailable: 99999999 kB\n", func(f *fakeClient) {
+			f.domains["x"] = &fakeDomain{running: true, xml: "<domain><name>x</name><memory unit='KiB'/></domain>"}
+		}, `domain "x"`},
 		{"meminfo", "MemFree: 99999999 kB\n", func(*fakeClient) {}, "MemAvailable"},
 		{"meminfo missing", "", func(*fakeClient) { _ = os.Remove(meminfoPath) }, "no such file"},
 	}
@@ -199,6 +202,13 @@ func TestUnreadableMemoryFailsCreateWithoutARefusal(t *testing.T) {
 				t.Fatalf("volumes=%v held=%v", f.createdVolumes, g.held)
 			}
 		})
+	}
+}
+
+func TestLargestMemoryIsNotReadAsZero(t *testing.T) {
+	d, err := parseDomainMemory("<domain><name>x</name><memory unit='KiB'>18446744073709551615</memory></domain>")
+	if err != nil || d.MemoryMiB != 1<<54 {
+		t.Fatalf("read %d MiB, %v", d.MemoryMiB, err)
 	}
 }
 

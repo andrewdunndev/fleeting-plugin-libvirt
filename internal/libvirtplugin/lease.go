@@ -120,10 +120,14 @@ func processStat(pid int) (state string, start uint64, err error) {
 		return "", 0, err
 	}
 	// The command name before the last parenthesis may itself hold spaces and
-	// parentheses.
-	fields := strings.Fields(string(b[bytes.LastIndexByte(b, ')')+1:]))
-	if len(fields) < 20 {
-		return "", 0, fmt.Errorf("%s has %d fields after the command name, want at least 20", path, len(fields))
+	// parentheses. A field after the start time shows that it is whole.
+	i := bytes.LastIndexByte(b, ')')
+	if i < 0 {
+		return "", 0, fmt.Errorf("%s has no command name", path)
+	}
+	fields := strings.Fields(string(b[i+1:]))
+	if len(fields) < 21 {
+		return "", 0, fmt.Errorf("%s has %d fields after the command name, want at least 21", path, len(fields))
 	}
 	start, err = strconv.ParseUint(fields[19], 10, 64)
 	return fields[0], start, err
