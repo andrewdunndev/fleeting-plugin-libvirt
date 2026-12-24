@@ -509,11 +509,11 @@ func (g *InstanceGroup) volumesOf(name string) []string {
 
 // admit runs admit_command; a non-zero exit refuses this instance. It runs
 // under the shared lock, so it is bounded and its whole process group is
-// killed at the deadline.
+// killed at the deadline, which also refuses the instance.
 func (g *InstanceGroup) admit(ctx context.Context, name string) error {
-	ctx, cancel := context.WithTimeout(ctx, admitTimeout)
+	deadline, cancel := context.WithTimeout(ctx, admitTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", g.AdmitCommand)
+	cmd := exec.CommandContext(deadline, "/bin/sh", "-c", g.AdmitCommand)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.Env = append(os.Environ(),
@@ -533,7 +533,10 @@ func (g *InstanceGroup) admit(ctx context.Context, name string) error {
 		msg = msg[:200]
 	}
 	if ctx.Err() != nil {
-		return fmt.Errorf("admission for %s: admit_command did not finish in %s and was killed: %w", name, admitTimeout, ctx.Err())
+		return fmt.Errorf("admission for %s: admit_command was killed: %w", name, ctx.Err())
+	}
+	if deadline.Err() != nil {
+		return fmt.Errorf("%w for %s: admit_command did not finish in %s and was killed (%s)", errAdmissionRefused, name, admitTimeout, msg)
 	}
 	return fmt.Errorf("%w for %s: admit_command: %v (%s)", errAdmissionRefused, name, err, msg)
 }
