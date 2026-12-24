@@ -4,8 +4,8 @@ Documentation=https://gitlab.com/dunn.dev/fleeting-plugin-libvirt
 
 [Service]
 Type=oneshot
-# The path fleeting installs a release to; set the version you run.
-ExecStart=/usr/local/lib/fleeting/plugins/registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt/0.3.0/plugin reap
+# Where fleeting-artifact installs a release for this account; set the version you run.
+ExecStart=%h/.config/fleeting/plugins/registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt/0.3.0/plugin reap
 # A run that hangs on libvirt would keep the timer from starting another.
 TimeoutStartSec=10min
 
