@@ -247,10 +247,11 @@ func parseDomainMemory(s string) (domainMemory, error) {
 		return domainMemory{}, fmt.Errorf("parsing domain XML: %w", err)
 	}
 	// libvirt reports memory in KiB whatever unit the domain was defined with.
-	if d.Memory == nil || d.Memory.Unit != "KiB" {
+	// An empty element reads as zero.
+	if d.Memory == nil || d.Memory.Unit != "KiB" || d.Memory.Value == 0 {
 		return domainMemory{}, fmt.Errorf("domain %q reports no memory size in KiB", d.Name)
 	}
-	out := domainMemory{Name: d.Name, Partition: defaultPartition, MemoryMiB: int((d.Memory.Value + 1023) >> 10)}
+	out := domainMemory{Name: d.Name, Partition: defaultPartition, MemoryMiB: int((d.Memory.Value-1)>>10) + 1}
 	if d.Resource != nil && d.Resource.Partition != "" {
 		out.Partition = d.Resource.Partition
 	}
