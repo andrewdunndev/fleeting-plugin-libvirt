@@ -69,7 +69,7 @@ vm-suite:
   extends: test
   timeout: 30m
   variables:
-    FORGEHAND_REF: test/vm-suite
+    FORGEHAND_REF: main
   retry:
     max: 1
     when: runner_system_failure
