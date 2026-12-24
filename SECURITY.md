@@ -35,20 +35,14 @@ disclosure date within thirty days. Please do not open a public issue first.
   socket or the plugin configuration.
 - Theoretical issues without a concrete attack path.
 
-## Guest network
+## Run it safely
 
-Guest SSH host keys are not verified, because fleeting's connector ignores
-them. The guest network must stop guests spoofing each other's IP or MAC: use
-libvirt-native controls: a network that suits it, and the `nwfilter` key with
-`clean-traffic`.
-
-Port isolation alone does not stop a guest's ARP reply reaching the host; only
-the filter does. Set `nwfilter_parameters` `CTRL_IP_LEARNING = "dhcp"`, so an
-address is learned only from a DHCP lease and a guest cannot claim a sibling's
-address before the sibling's first packet (libvirt's default, `any`, locks the
-first address seen), and `DHCPSERVER` to the network's DHCP server. A DHCP server in one guest
-can still answer a sibling; the filter then drops the sibling's traffic, so
-its job fails rather than being diverted. With SR-IOV hostdev passthrough libvirt
-does not filter the interface. VF `spoofchk on` stops MAC spoofing only, not a
-forged ARP or IP claim, so give guests that need the filter a libvirt network
-interface with `nwfilter`. The README shows the configuration.
+- The account that runs the plugin has libvirt's system socket, which is as
+  good as root on the host. Protect it, and the plugin configuration, as you
+  would root.
+- Guest SSH host keys are not verified. The guest network must stop guests
+  taking each other's address:
+  [Guest network](docs/configuration.md#guest-network) has the configuration
+  and its limits.
+- A device passed through with `pci_devices` can carry state between jobs:
+  [PCI devices](docs/configuration.md#pci-devices).
