@@ -15,7 +15,7 @@ const (
 	lockTimeout = 5 * time.Minute
 )
 
-var errLockTimedOut = errors.New("lock_file wait timed out")
+var errLockTimedOut = errors.New("lock_file wait timed out; another create held it all that time: check that libvirt answers, and find the holder with lslocks")
 
 var openFile = os.OpenFile
 
@@ -37,7 +37,7 @@ func acquireLock(ctx context.Context, path string) (func(), error) {
 	defer cancel()
 	f, err := openLock(path)
 	if err != nil {
-		return nil, fmt.Errorf("opening lock_file: %w", err)
+		return nil, fmt.Errorf("opening lock_file: %w; its directory must exist and this account must be able to create or read the file: fix that, or change plugin_config.lock_file", err)
 	}
 	for {
 		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)

@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 328" width="640" height="524.8" role="img" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif" aria-label="Everything is on one host: the plugin asks libvirt for a VM whose disk is a copy-on-write layer over one shared base image, and the runner reaches that VM over SSH.">
+  <defs>
+    <marker id="one-host-arrow" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" refX="9" refY="3.5" orient="auto"><path d="M0,0 L9,3.5 L0,7 Z" fill="#404040"/></marker>
+    <marker id="one-host-arrow-moss" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="7" refX="9" refY="3.5" orient="auto"><path d="M0,0 L9,3.5 L0,7 Z" fill="#4a6741"/></marker>
+  </defs>
+  <g font-family="IBM Plex Sans, Helvetica, Arial, sans-serif">
+    <rect x="0.5" y="0.5" width="399" height="327" rx="6" fill="#ffffff" stroke="#e0e0e0"/>
+    <!-- zones -->
+    <rect x="16" y="20" width="368" height="292" rx="8" fill="#f4f4f4" stroke="#e0e0e0" stroke-dasharray="4 4"/>
+    <rect x="28" y="14" width="60" height="12" fill="#ffffff"/>
+    <text x="58" y="23" text-anchor="middle" font-family="IBM Plex Mono, Menlo, monospace" font-size="8" letter-spacing="0.08em" fill="#707070">YOUR HOST</text>
+    <!-- arrows, under every label and node -->
+    <path d="M172,66 H252" fill="none" stroke="#404040" stroke-width="1.5" marker-end="url(#one-host-arrow)"/>
+    <path d="M310,92 V144" fill="none" stroke="#4a6741" stroke-width="1.5" marker-end="url(#one-host-arrow-moss)"/>
+    <path d="M252,170 H172" fill="none" stroke="#404040" stroke-width="1.5" marker-end="url(#one-host-arrow)"/>
+    <path d="M102,92 V144" fill="none" stroke="#404040" stroke-width="1.5" marker-end="url(#one-host-arrow)"/>
+    <path d="M102,244 V196" fill="none" stroke="#404040" stroke-width="1.5" marker-end="url(#one-host-arrow)"/>
+    <!-- labels, each on its own ground -->
+    <rect x="182" y="46" width="52" height="12" fill="#f4f4f4"/>
+    <text x="208" y="55" text-anchor="middle" font-family="IBM Plex Mono, Menlo, monospace" font-size="8" fill="#404040">wants a VM</text>
+    <rect x="230" y="112" width="72" height="12" fill="#f4f4f4"/>
+    <text x="302" y="121" text-anchor="end" font-family="IBM Plex Mono, Menlo, monospace" font-size="8" fill="#404040">create, delete</text>
+    <rect x="178" y="150" width="68" height="12" fill="#f4f4f4"/>
+    <text x="212" y="159" text-anchor="middle" font-family="IBM Plex Mono, Menlo, monospace" font-size="8" fill="#404040">starts the VM</text>
+    <rect x="110" y="112" width="68" height="12" fill="#f4f4f4"/>
+    <text x="110" y="121" font-family="IBM Plex Mono, Menlo, monospace" font-size="8" fill="#404040">jobs over SSH</text>
+    <rect x="110" y="214" width="68" height="12" fill="#f4f4f4"/>
+    <text x="110" y="223" font-family="IBM Plex Mono, Menlo, monospace" font-size="8" fill="#404040">copy-on-write</text>
+    <!-- nodes -->
+    <rect x="32" y="40" width="140" height="52" rx="6" fill="#ffffff" stroke="#e0e0e0"/>
+    <text x="102" y="56" text-anchor="middle" font-family="IBM Plex Mono, Menlo, monospace" font-size="8" letter-spacing="0.08em" fill="#707070">JOB RUNNER</text>
+    <text x="102" y="71" text-anchor="middle" font-weight="600" font-size="12" fill="#0a0a0a">GitLab Runner</text>
+    <text x="102" y="84" text-anchor="middle" font-family="IBM Plex Mono, Menlo, monospace" font-size="9" fill="#404040">or forgehand</text>
+    <rect x="252" y="40" width="116" height="52" rx="6" fill="#4a6741"/>
+    <text x="310" y="56" text-anchor="middle" font-family="IBM Plex Mono, Menlo, monospace" font-size="8" letter-spacing="0.08em" fill="#ffffff">THIS PLUGIN</text>
+    <text x="310" y="71" text-anchor="middle" font-weight="600" font-size="12" fill="#ffffff">libvirt plugin</text>
+    <text x="310" y="84" text-anchor="middle" font-family="IBM Plex Mono, Menlo, monospace" font-size="9" fill="#ffffff">run by the runner</text>
+    <rect x="252" y="144" width="116" height="52" rx="6" fill="#ffffff" stroke="#e0e0e0"/>
+    <text x="310" y="160" text-anchor="middle" font-family="IBM Plex Mono, Menlo, monospace" font-size="8" letter-spacing="0.08em" fill="#707070">VM MANAGER</text>
+    <text x="310" y="175" text-anchor="middle" font-weight="600" font-size="12" fill="#0a0a0a">libvirt</text>
+    <text x="310" y="188" text-anchor="middle" font-family="IBM Plex Mono, Menlo, monospace" font-size="9" fill="#404040">local socket only</text>
+    <rect x="32" y="144" width="140" height="52" rx="6" fill="#ffffff" stroke="#e0e0e0"/>
+    <text x="102" y="160" text-anchor="middle" font-family="IBM Plex Mono, Menlo, monospace" font-size="8" letter-spacing="0.08em" fill="#707070">GUEST</text>
+    <text x="102" y="175" text-anchor="middle" font-weight="600" font-size="12" fill="#0a0a0a">a new VM</text>
+    <text x="102" y="188" text-anchor="middle" font-family="IBM Plex Mono, Menlo, monospace" font-size="9" fill="#404040">writes to its own layer</text>
+    <rect x="32" y="244" width="336" height="52" rx="6" fill="#f4f4f4" stroke="#e0e0e0"/>
+    <text x="200" y="260" text-anchor="middle" font-family="IBM Plex Mono, Menlo, monospace" font-size="8" letter-spacing="0.08em" fill="#707070">BASE IMAGE</text>
+    <text x="200" y="275" text-anchor="middle" font-weight="600" font-size="12" fill="#404040">one disk image</text>
+    <text x="200" y="288" text-anchor="middle" font-family="IBM Plex Mono, Menlo, monospace" font-size="9" fill="#707070">every VM reads it, none writes to it</text>
+  </g>
+</svg>

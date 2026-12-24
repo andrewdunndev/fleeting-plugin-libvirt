@@ -211,6 +211,41 @@ func TestFailedVolumeCreateStartsNothing(t *testing.T) {
 	}
 }
 
+// A failed create reaches the user as a line in the runner's log, so the line
+// itself has to say what to do.
+func TestCreateErrorsSayWhatToDo(t *testing.T) {
+	noDir := baseConfig()
+	noDir.LockFile = filepath.Join(t.TempDir(), "missing", "lock")
+	boom := errors.New("boom")
+	for want, tc := range map[string]struct {
+		config Config
+		fail   func(*fakeClient)
+	}{
+		"its directory must exist":    {noDir, func(*fakeClient) {}},
+		`check that pool "pool"`:      {baseConfig(), func(f *fakeClient) { f.volErr = boom }},
+		`check that network "runner"`: {baseConfig(), func(f *fakeClient) { f.createErr = boom }},
+	} {
+		g, f := newGroup(t, tc.config, false)
+		tc.fail(f)
+		if n, err := g.Increase(context.Background(), 1); n != 0 || err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Increase = %d, %v, want an error with %q", n, err, want)
+		}
+	}
+	if !strings.Contains(errLockTimedOut.Error(), "lslocks") || !strings.Contains(errNoDevice.Error(), "lower max_instances") {
+		t.Errorf("no next step in %q or %q", errLockTimedOut, errNoDevice)
+	}
+}
+
+// A session URI does not reach the user's own libvirt without a socket, so no
+// URI error may offer one.
+func TestURIErrorsDoNotOfferSession(t *testing.T) {
+	for _, uri := range []string{"qemu+ssh://host/system", "qemu://["} {
+		if err := checkLocalURI(uri); err == nil || strings.Contains(err.Error(), "qemu:///session") {
+			t.Errorf("checkLocalURI(%q) = %v, want an error without qemu:///session", uri, err)
+		}
+	}
+}
+
 func TestIncreaseWritesIdentityAndSizing(t *testing.T) {
 	c := baseConfig()
 	c.DiskSizeGiB = 40

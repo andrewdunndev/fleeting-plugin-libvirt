@@ -45,6 +45,18 @@ include:
       stage: publish
       github_repo: andrewdunndev/fleeting-plugin-libvirt
 
+# The docs name the minor version, which this compares with the tag.
+docs-version:
+  stage: lint
+  image: registry.gitlab.com/dunn.dev/pipeline/ci-go:5
+  rules:
+    - if: $CI_COMMIT_TAG
+  script:
+    - want="fleeting-plugin-libvirt:$(echo "${CI_COMMIT_TAG#v}" | cut -d. -f1,2)"
+    - got="$(grep -rhoE 'fleeting-plugin-libvirt:[0-9][0-9.]*' README.md docs examples | sort -u)"
+    - |
+      [ "$got" = "$want" ] || { echo "the docs say $got; change them to $want and tag again"; exit 1; }
+
 test:
   stage: test
   image: registry.gitlab.com/dunn.dev/pipeline/ci-go:5
@@ -59,7 +71,11 @@ libvirtd:
   extends: test
   script:
     - dnf install -y --setopt=install_weak_deps=False libvirt-daemon
-    - FLEETING_LIBVIRT_LIBVIRTD=/usr/sbin/libvirtd go test -race -count=1 -timeout 5m -run 'TestRedialAcrossLibvirtdRestart|TestSetLeaseOnLibvirt' -v ./internal/libvirtplugin
+    - FLEETING_LIBVIRT_LIBVIRTD=/usr/sbin/libvirtd go test -race -count=1 -timeout 5m -run 'TestRedialAcrossLibvirtdRestart|TestSetLeaseOnLibvirt' -v ./internal/libvirtplugin | tee /tmp/libvirtd.log
+    # go test also passes when a test skips or no longer exists.
+    - |
+      [ "$(grep -cE '^--- PASS: (TestRedialAcrossLibvirtdRestart|TestSetLeaseOnLibvirt) ' /tmp/libvirtd.log)" = 2 ] ||
+        { echo "one of the two libvirtd tests skipped or no longer exists; fix it, or change the names in this job"; exit 1; }
 
 # Starts libvirt in the job container and runs this plugin on nested VMs, alone
 # and under forgehand. forgehand runs the same job. A tag takes forgehand's tag
