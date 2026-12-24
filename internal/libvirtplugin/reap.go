@@ -66,7 +66,9 @@ func reap(ctx context.Context, client Client, out io.Writer) error {
 			_, _ = fmt.Fprintf(out, "left %s: it has no lease\n", d.Name)
 			continue
 		}
-		if now < d.Lease.Expires+reapMargin {
+		// The margin comes off the clock because adding it to an expiry can
+		// overflow.
+		if now-reapMargin < d.Lease.Expires {
 			continue
 		}
 		gone, err := d.Lease.Daemon.gone()
