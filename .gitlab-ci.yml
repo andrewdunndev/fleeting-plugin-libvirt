@@ -61,11 +61,15 @@ libvirtd:
     - dnf install -y --setopt=install_weak_deps=False libvirt-daemon
     - FLEETING_LIBVIRT_LIBVIRTD=/usr/sbin/libvirtd go test -race -count=1 -timeout 5m -run 'TestRedialAcrossLibvirtdRestart|TestSetLeaseOnLibvirt' -v ./internal/libvirtplugin
 
-# Starts libvirt in the job container and runs TestProvisioning on nested VMs.
+# Starts libvirt in the job container and runs this plugin on nested VMs, alone
+# and under forgehand. forgehand runs the same job. A tag takes forgehand's tag
+# of the same name, or its main when there is none yet.
 # Only a runner failure is retried: a retried test failure would hide a bug.
 vm-suite:
   extends: test
-  timeout: 20m
+  timeout: 30m
+  variables:
+    FORGEHAND_REF: test/vm-suite
   retry:
     max: 1
     when: runner_system_failure
@@ -73,7 +77,8 @@ vm-suite:
     - if: $CI_PIPELINE_SOURCE != "merge_request_event"
     - changes: ["**/*.go", go.mod, go.sum, scripts/vm-suite.sh, .gitlab-ci.yml]
   script:
-    - scripts/vm-suite.sh
+    - git clone -q --depth 1 --branch "${CI_COMMIT_TAG:-$FORGEHAND_REF}" https://gitlab.com/dunn.dev/forgehand.git /tmp/forgehand || git clone -q --depth 1 https://gitlab.com/dunn.dev/forgehand.git /tmp/forgehand
+    - scripts/vm-suite.sh /tmp/forgehand
 
 # Pushes the plugin as a fleeting-artifact OCI image to this project's
 # container registry, which must be enabled.
