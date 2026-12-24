@@ -34,6 +34,10 @@ Setting `FLEETING_LIBVIRT_LIBVIRTD` to a libvirtd binary makes `just test` start
 - The plugin deletes only what it created under its `name_prefix`, and never at Init or
   Shutdown. The `reap` subcommand crosses prefixes, but removes only a VM whose
   lease ran out and whose daemon is gone.
+- Each `plugin_config` key has one row in `docs/configuration.md`, and the quick
+  start uses the image that `scripts/vm-suite.sh` boots. Tests check both.
+- The README names the minor version, such as `:0.3`. Change it before you tag a
+  new minor version, or the tag's pipeline fails.
 - Comments are sparse and explain why, never history.
 - Tests assert something that fails when the behavior breaks; check a new test
   by breaking the code under it.
