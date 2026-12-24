@@ -28,7 +28,7 @@ trap '[[ $? -eq 0 ]] || show_logs' EXIT
 
 dnf install -y -q --setopt=install_weak_deps=False --setopt=minrate=1M --setopt=timeout=15 \
   libvirt-client libvirt-daemon libvirt-daemon-driver-network libvirt-daemon-driver-qemu \
-  libvirt-daemon-driver-storage-core qemu-kvm-core dnsmasq
+  libvirt-daemon-driver-storage-core qemu-kvm-core dnsmasq >/dev/null
 
 image_ok() { echo "$image_sha256  $pool/$image" | sha256sum --check --status; }
 
