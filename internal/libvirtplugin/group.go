@@ -22,10 +22,13 @@ import (
 	"gitlab.com/gitlab-org/fleeting/fleeting/provider"
 )
 
-var (
+const (
 	connectWait  = 2 * time.Minute
 	pollInterval = time.Second
 	dialTimeout  = 5 * time.Second
+)
+
+var (
 	dialContext  = (&net.Dialer{}).DialContext
 	admitTimeout = 2 * time.Minute
 )
@@ -171,10 +174,9 @@ func (g *InstanceGroup) isInflight(name string) bool {
 // refusalBackoffMax. A successful create resets it. A refusal for memory holds
 // for refusalBackoff only and does not count, since waiting for memory is
 // normal and a long hold would leave freed memory idle.
-var (
-	refusalBackoff    = 15 * time.Second
-	refusalBackoffMax = 5 * time.Minute
-)
+var refusalBackoff = 15 * time.Second
+
+const refusalBackoffMax = 5 * time.Minute
 
 var (
 	errAdmissionRefused = errors.New("admission refused")

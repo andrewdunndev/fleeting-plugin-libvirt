@@ -10,12 +10,12 @@ import (
 	"time"
 )
 
-const lockPoll = 50 * time.Millisecond
-
-var (
-	lockTimeout     = 5 * time.Minute
-	errLockTimedOut = errors.New("lock_file wait timed out")
+const (
+	lockPoll    = 50 * time.Millisecond
+	lockTimeout = 5 * time.Minute
 )
+
+var errLockTimedOut = errors.New("lock_file wait timed out")
 
 var openFile = os.OpenFile
 
