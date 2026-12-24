@@ -22,8 +22,8 @@ die() {
 }
 
 show_logs() {
-  # The log is public, and libvirtd writes the host name to it.
-  tail -n 40 "$logs/libvirtd.log" 2>/dev/null | grep -v 'hostname:' || true
+  # The job's log is public, and libvirt writes the host name to its own.
+  tail -n 40 "$logs/daemons.log" 2>/dev/null | grep -v 'hostname:' || true
 }
 trap '[[ $? -eq 0 ]] || show_logs' EXIT
 
@@ -36,8 +36,8 @@ git -C "$forgehand" log -1 --format='forgehand %h %s'
 [[ -c /dev/kvm ]] || die "/dev/kvm is missing; the suite does not fall back to emulation"
 
 dnf install -y -q --setopt=install_weak_deps=False --setopt=minrate=1M --setopt=timeout=15 \
-  libvirt-client libvirt-daemon libvirt-daemon-driver-network libvirt-daemon-driver-qemu \
-  libvirt-daemon-driver-storage-core qemu-kvm-core dnsmasq >/dev/null
+  libvirt-client libvirt-daemon-driver-network libvirt-daemon-driver-qemu libvirt-daemon-driver-storage-core \
+  libvirt-daemon-log libvirt-daemon-proxy qemu-kvm-core dnsmasq >/dev/null
 
 image_ok() { echo "$image_sha256  $pool/$image" | sha256sum --check --status; }
 
@@ -60,10 +60,14 @@ while read -r pid; do
   echo "$pid" >/sys/fs/cgroup/job/cgroup.procs || true # it may have exited
 done </sys/fs/cgroup/cgroup.procs
 
+# One daemon for each driver, as Fedora ships it. The plugin reaches them
+# through virtproxyd, which keeps a connection open when virtqemud restarts.
+# The log setting is exported for the test that starts virtqemud again.
 virtlogd --daemon
-# Exported for the test that starts libvirtd again.
-export LIBVIRT_LOG_OUTPUTS="3:file:$logs/libvirtd.log"
-libvirtd --daemon
+export LIBVIRT_LOG_OUTPUTS="3:file:$logs/daemons.log"
+for daemon in virtnetworkd virtstoraged virtqemud virtproxyd; do
+  "$daemon" --daemon
+done
 export LIBVIRT_DEFAULT_URI=qemu:///system
 
 virsh pool-create-as images dir --target "$pool"
