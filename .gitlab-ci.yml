@@ -48,16 +48,6 @@ include:
 test:
   stage: test
   image: registry.gitlab.com/dunn.dev/pipeline/ci-go:5
-  variables:
-    GOMODCACHE: $CI_PROJECT_DIR/.gomodcache
-    GOCACHE: $CI_PROJECT_DIR/.gocache
-  cache:
-    key:
-      files: [go.sum]
-      prefix: test
-    paths:
-      - .gomodcache/
-      - .gocache/
   script:
     - go vet ./...
     - go test -race -timeout 2m ./...
@@ -70,6 +60,20 @@ libvirtd:
   script:
     - dnf install -y --setopt=install_weak_deps=False libvirt-daemon
     - FLEETING_LIBVIRT_LIBVIRTD=/usr/sbin/libvirtd go test -race -count=1 -timeout 5m -run 'TestRedialAcrossLibvirtdRestart|TestSetLeaseOnLibvirt' -v ./internal/libvirtplugin
+
+# Starts libvirt in the job container and runs TestProvisioning on nested VMs.
+# Only a runner failure is retried: a retried test failure would hide a bug.
+vm-suite:
+  extends: test
+  timeout: 20m
+  retry:
+    max: 1
+    when: runner_system_failure
+  rules:
+    - if: $CI_PIPELINE_SOURCE != "merge_request_event"
+    - changes: ["**/*.go", go.mod, go.sum, scripts/vm-suite.sh, .gitlab-ci.yml]
+  script:
+    - scripts/vm-suite.sh
 
 # Pushes the plugin as a fleeting-artifact OCI image to this project's
 # container registry, which must be enabled.
