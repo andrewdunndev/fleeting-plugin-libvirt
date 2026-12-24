@@ -173,7 +173,8 @@ func domainOfVolume(vol string) string {
 
 // checkLocalURI refuses every transport but the local unix socket: qemu or
 // qemu+unix with no host. go-libvirt reads a host as TLS and any other
-// "+transport" as a remote dial.
+// "+transport" as a remote dial. Without ?socket= it dials the system socket,
+// for a session URI too.
 func checkLocalURI(uri string) error {
 	u, err := url.Parse(uri)
 	if err != nil {
@@ -181,6 +182,9 @@ func checkLocalURI(uri string) error {
 	}
 	if (u.Scheme != "qemu" && u.Scheme != "qemu+unix") || u.Host != "" {
 		return fmt.Errorf("plugin_config.uri %q is not supported: only the local unix socket is supported (qemu:///system, or qemu+unix:///system?socket=PATH for another socket)", u.Redacted())
+	}
+	if strings.HasSuffix(u.Path, "/session") && u.Query().Get("socket") == "" {
+		return fmt.Errorf("plugin_config.uri %q has no socket, so it would use the system socket, which has the power of root; use qemu:///system, or name the session's socket with qemu+unix:///session?socket=PATH", u.Redacted())
 	}
 	return nil
 }

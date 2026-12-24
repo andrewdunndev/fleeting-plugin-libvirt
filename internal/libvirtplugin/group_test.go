@@ -1788,7 +1788,10 @@ func TestURITransport(t *testing.T) {
 	}{
 		{"", ""},
 		{"qemu:///system", ""},
-		{"qemu:///session", ""},
+		{"qemu:///session", "qemu+unix:///session?socket=PATH"},
+		{"qemu+unix:///session", "use qemu:///system"},
+		{"qemu:///session?socket=", "use qemu:///system"},
+		{"qemu+unix:///session?socket=/run/x", ""},
 		{"qemu+unix:///system", ""},
 		{"qemu+unix:///system?socket=/run/libvirt/libvirt-sock", ""},
 		{"qemu+tcp://host/system", "only the local unix socket"},
