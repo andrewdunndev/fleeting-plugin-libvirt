@@ -70,7 +70,7 @@ vm-suite:
   timeout: 30m
   variables:
     FORGEHAND_REF: main
-    # Up to 11 VMs at once.
+    # Up to 11 VMs at once in a merge request, and 15 with the slow rows.
     VM_SIZE: medium
   retry:
     max: 1
