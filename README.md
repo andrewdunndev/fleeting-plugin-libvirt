@@ -44,7 +44,7 @@ Set `FLEETING_PLUGIN_PATH` to the same directory when you install and when you r
 cosign verify \
   --key https://gitlab.com/dunn.dev/pipeline/-/raw/main/containers/estate.pub \
   --insecure-ignore-tlog=true \
-  registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.3.0
+  registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.3.1
 ```
 
 The key signs releases from 0.2.1 on, without a transparency log entry. For 0.2.0 and earlier, use the command in that tag's README.
@@ -204,7 +204,7 @@ install it the same way and change the version in the service.
 ```
 sudo useradd --system --create-home --home-dir /var/srv/vm-reap --groups libvirt vm-reap
 sudo loginctl enable-linger vm-reap
-sudo -H -u vm-reap fleeting-artifact install registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.3.0
+sudo -H -u vm-reap fleeting-artifact install registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.3.1
 sudo -u vm-reap mkdir -p ~vm-reap/.config/systemd/user
 sudo install -o vm-reap -m 0644 fleeting-plugin-libvirt-reap.service fleeting-plugin-libvirt-reap.timer ~vm-reap/.config/systemd/user/
 sudo -u vm-reap XDG_RUNTIME_DIR=/run/user/$(id -u vm-reap) systemctl --user enable --now fleeting-plugin-libvirt-reap.timer
