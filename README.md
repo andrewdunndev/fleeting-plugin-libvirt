@@ -19,13 +19,13 @@ Yes, if you have a Linux server with KVM and want every job to start on a clean 
 - GitLab Runner and libvirt must run on the same x86-64 server. The plugin does not connect to a remote libvirt, and releases are for linux/amd64 only.
 - **Access to libvirt's system socket is as good as root on the server.** Whoever controls the account that runs the plugin, or its configuration, controls the server.
 - GitLab Runner does not check the SSH host key of a VM. If you run jobs you do not trust, [set a network filter](docs/configuration.md#guest-network), so that one VM cannot pose as another.
-- On a server where SELinux is enforcing, as on Fedora and RHEL, libvirt can refuse a runner that is a system service. Read [SELinux hosts](docs/operations.md#selinux-hosts) before you start.
+- On a server where SELinux is enforcing, as on Fedora and RHEL, libvirt refuses the runner that GitLab's package starts. Follow the steps below up to step 3, then [SELinux hosts](docs/operations.md#selinux-hosts).
 
 ## What you need
 
 - KVM: `/dev/kvm` exists.
-- libvirt with its QEMU driver, and the `virsh` command. The socket `/var/run/libvirt/libvirt-sock` must exist. If it does not, but `virsh` works, run `sudo systemctl enable --now virtproxyd.socket`.
-- GitLab Runner 16.11 or newer, installed from its [Linux package](https://docs.gitlab.com/runner/install/linux-repository/), so that it runs as a system service.
+- libvirt with its QEMU driver, and the `virsh` command. On Fedora, run `sudo dnf install libvirt` and restart the server, which starts libvirt's sockets. The socket `/var/run/libvirt/libvirt-sock` must exist. If it does not, but `virsh` works, run `sudo systemctl enable --now virtproxyd.socket`.
+- GitLab Runner 16.11 or newer, installed from its [Linux package](https://docs.gitlab.com/runner/install/linux-repository/), so that it runs as a system service. GitLab has no package repository for the newest Fedora at first. Then [install the RPM files by hand](https://docs.gitlab.com/runner/install/linux-manually/).
 - 8 GiB of free memory for the setup below, which runs up to two VMs of 4 GiB.
 
 ## Set it up
@@ -57,7 +57,7 @@ sudo virsh net-start default
 sudo virsh net-autostart default
 ```
 
-**3. Configure GitLab Runner.** In GitLab, [create a runner](https://docs.gitlab.com/ci/runners/runners_scope/#create-a-project-runner-with-a-runner-authentication-token) with the tag `libvirt` and copy its token. Put this in `/etc/gitlab-runner/config.toml`, and replace `url` if you do not use gitlab.com, and `token`. If the file already has runners, add only the part from `[[runners]]` on, and raise your `concurrent` by 2.
+**3. Configure GitLab Runner.** In GitLab, [create a runner](https://docs.gitlab.com/ci/runners/runners_scope/#create-a-project-runner-with-a-runner-authentication-token) with the tag `libvirt` and copy its token. Put this in `/etc/gitlab-runner/config.toml`, and replace `url` if you do not use gitlab.com, and `token`. If the file already has runners, add only the part from `[[runners]]` on, and raise your `concurrent` by 2. If SELinux is enforcing (`getenforce` prints `Enforcing`), save it as `config.toml` in the current directory instead.
 
 ```toml
 concurrent = 2
@@ -71,7 +71,7 @@ concurrent = 2
   cache_dir = "/root/cache"   # in the VM
 
   [runners.autoscaler]
-    plugin = "registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.3"
+    plugin = "registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.4"
     capacity_per_instance = 1 # one job at a time in a VM
     max_use_count = 1         # and never a second one
     max_instances = 2         # the most VMs at once
@@ -92,7 +92,7 @@ concurrent = 2
 
 Keep `capacity_per_instance = 1` and `max_use_count = 1`. Without `max_use_count`, GitLab Runner uses a VM again for the next job.
 
-**4. Install the plugin and restart.** Install it as the user that the service runs as. The packaged service runs as root, and it does not see a plugin that you installed as yourself.
+**4. Install the plugin and restart.** If SELinux is enforcing, do [these steps](docs/operations.md#selinux-hosts) instead. Otherwise, install it as the user that the service runs as. The packaged service runs as root, and it does not see a plugin that you installed as yourself.
 
 ```sh
 sudo -H gitlab-runner fleeting install
@@ -122,6 +122,8 @@ sudo virsh list
 sudo journalctl -u gitlab-runner -n 50
 ```
 
+If you followed [SELinux hosts](docs/operations.md#selinux-hosts), read the log with the command given there.
+
 The job prints `Fedora Linux`. Soon after it ends, the VM is gone.
 
 For real jobs, use an image that has Git and the tools that your jobs need. To run each job in a container inside its VM, use the `docker-autoscaler` executor, which needs a running Docker Engine in the image. [Guest image](docs/operations.md#guest-image) has both. [Configuration](docs/configuration.md) lists every key: CPU, memory and disk size, limits for several runners on one server, UEFI, TPM and PCI devices.
@@ -133,7 +135,8 @@ The runner's log names the problem. Look for these words:
 | The log says | What to do |
 |---|---|
 | `plugin not found` | The plugin was installed as another user. Repeat step 4. |
-| `connecting to qemu:///system` | The socket does not exist, or the runner may not use it. See [What you need](#what-you-need) and [SELinux hosts](docs/operations.md#selinux-hosts). |
+| `Cannot find start time for pid` | SELinux keeps libvirt from identifying the runner. See [SELinux hosts](docs/operations.md#selinux-hosts). |
+| `connecting to qemu:///system` | The socket does not exist, or the runner may not use it. See [What you need](#what-you-need). |
 | `base volume` | Compare `pool_name` and `base_volume_name` with `sudo virsh vol-list ci`. After you add a file, run `sudo virsh pool-refresh ci`. |
 | `starting domain` | A domain is libvirt's word for a VM. Check that the network is active and `/dev/kvm` exists, then read the VM's log in `/var/log/libvirt/qemu`. |
 | `no address for` | The VM did not boot, often because `firmware` does not match the image, or it got no address from the network. Watch it with `sudo virsh console NAME`. |
@@ -154,7 +157,9 @@ sudo -H gitlab-runner fleeting install --upgrade
 sudo gitlab-runner restart
 ```
 
-A new minor version, such as 0.4, may rename, change or remove a key. Read its [release notes](https://gitlab.com/dunn.dev/fleeting-plugin-libvirt/-/releases) before you change the version in `plugin`. A patch release never does this. If you use the [reaper](docs/operations.md#leftover-vms), copy the new plugin for it too.
+On an [SELinux host](docs/operations.md#selinux-hosts), use the commands given there.
+
+A new minor version, such as 0.5, may rename, change or remove a key. Read its [release notes](https://gitlab.com/dunn.dev/fleeting-plugin-libvirt/-/releases) before you change the version in `plugin`. A patch release never does this. If you use the [reaper](docs/operations.md#leftover-vms), copy the new plugin for it too.
 
 Releases from 0.2.1 on are signed with the key below. For an older one, use the command in that tag's README. To check a release with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
 
@@ -162,7 +167,7 @@ Releases from 0.2.1 on are signed with the key below. For an older one, use the 
 cosign verify \
   --key https://gitlab.com/dunn.dev/pipeline/-/raw/main/containers/estate.pub \
   --insecure-ignore-tlog=true \
-  registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.3
+  registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.4
 ```
 
 cosign warns about the transparency log, a public record of signatures, because these signatures are not entered there.
