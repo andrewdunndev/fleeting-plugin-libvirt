@@ -38,7 +38,7 @@ Setting `FLEETING_LIBVIRT_LIBVIRTD` to a libvirtd binary makes `just test` start
   lease ran out and whose daemon is gone.
 - Each `plugin_config` key has one row in `docs/configuration.md`, and the quick
   start uses the image that `scripts/vm-suite.sh` boots. Tests check both.
-- The README names the minor version, such as `:0.3`. Change it before you tag a
+- The README names the minor version, such as `:0.4`. Change it before you tag a
   new minor version, or the tag's pipeline fails.
 - Comments are sparse and explain why, never history.
 - Tests assert something that fails when the behavior breaks; check a new test

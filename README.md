@@ -71,7 +71,7 @@ concurrent = 2
   cache_dir = "/root/cache"   # in the VM
 
   [runners.autoscaler]
-    plugin = "registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.3"
+    plugin = "registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.4"
     capacity_per_instance = 1 # one job at a time in a VM
     max_use_count = 1         # and never a second one
     max_instances = 2         # the most VMs at once
@@ -154,7 +154,7 @@ sudo -H gitlab-runner fleeting install --upgrade
 sudo gitlab-runner restart
 ```
 
-A new minor version, such as 0.4, may rename, change or remove a key. Read its [release notes](https://gitlab.com/dunn.dev/fleeting-plugin-libvirt/-/releases) before you change the version in `plugin`. A patch release never does this. If you use the [reaper](docs/operations.md#leftover-vms), copy the new plugin for it too.
+A new minor version, such as 0.5, may rename, change or remove a key. Read its [release notes](https://gitlab.com/dunn.dev/fleeting-plugin-libvirt/-/releases) before you change the version in `plugin`. A patch release never does this. If you use the [reaper](docs/operations.md#leftover-vms), copy the new plugin for it too.
 
 Releases from 0.2.1 on are signed with the key below. For an older one, use the command in that tag's README. To check a release with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
 
@@ -162,7 +162,7 @@ Releases from 0.2.1 on are signed with the key below. For an older one, use the 
 cosign verify \
   --key https://gitlab.com/dunn.dev/pipeline/-/raw/main/containers/estate.pub \
   --insecure-ignore-tlog=true \
-  registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.3
+  registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.4
 ```
 
 cosign warns about the transparency log, a public record of signatures, because these signatures are not entered there.
