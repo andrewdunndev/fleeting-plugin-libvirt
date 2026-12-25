@@ -48,9 +48,44 @@ To use a key that the image already trusts instead, set `use_static_credentials 
 
 ## SELinux hosts
 
-On a server where SELinux is enforcing, libvirt's daemon may not read the process details of a system service, and it refuses a client that it cannot identify. The packaged GitLab Runner is such a service. If the log says `connecting to qemu:///system` and the socket exists, this is the likely reason.
+On a server where SELinux is enforcing, libvirt's daemon may not read the process details of a system service, and it refuses a client that it cannot identify. GitLab's package runs the runner as such a service, so its log says `Cannot find start time for pid`. This needs no change to the SELinux policy: run the runner as a systemd user service, under an account of its own that stays active without a login. forgehand and the reaper below are set up like this too.
 
-Without a change to the SELinux policy, the way around it is a systemd user service, run by an account in the group `libvirt` that stays active without a login (`loginctl enable-linger`). forgehand and the reaper below are set up like this. The project has not tested GitLab Runner in that arrangement. If you try it, the account needs its own `config.toml`, and must run `gitlab-runner fleeting install` itself.
+Do steps 1 to 3 of the [README](../README.md#set-it-up), with `config.toml` in the current directory. Do not put its `[[runners]]` part in `/etc/gitlab-runner/config.toml`: the package's service would use it too. That service can stay for other runners.
+
+Make the account `vm-runner`. **Its group `libvirt` gives it as much power as root**, so do not run jobs of the `shell` executor under it. `glr` runs a command as that account:
+
+```sh
+sudo useradd --system --create-home --home-dir /var/srv/vm-runner --groups libvirt vm-runner
+sudo loginctl enable-linger vm-runner
+sudo systemctl start user@$(id -u vm-runner).service
+glr() { sudo -H -u vm-runner XDG_RUNTIME_DIR=/run/user/$(id -u vm-runner) "$@"; }
+glr mkdir -p /var/srv/vm-runner/.gitlab-runner /var/srv/vm-runner/.config/systemd/user
+sudo install -o vm-runner -m 0600 config.toml /var/srv/vm-runner/.gitlab-runner/
+rm config.toml
+```
+
+Install the [unit](../examples/gitlab-runner.service) and the plugin, and start the runner:
+
+```sh
+curl -fO https://gitlab.com/dunn.dev/fleeting-plugin-libvirt/-/raw/main/examples/gitlab-runner.service
+sudo install -o vm-runner -m 0644 gitlab-runner.service /var/srv/vm-runner/.config/systemd/user/
+glr gitlab-runner fleeting install
+glr gitlab-runner fleeting list
+glr systemctl --user enable --now gitlab-runner
+```
+
+Then [check that it works](../README.md#check-that-it-works). This shows the log:
+
+```sh
+sudo journalctl _SYSTEMD_USER_UNIT=gitlab-runner.service -n 50
+```
+
+To upgrade the plugin, or after a change to the configuration, define `glr` again if this is a new shell. The restart ends the jobs that are running:
+
+```sh
+glr gitlab-runner fleeting install --upgrade
+glr systemctl --user restart gitlab-runner
+```
 
 ## What the plugin deletes
 
@@ -86,7 +121,7 @@ Add the key to `plugin_config` and restart the runner.
 
 One timer serves every runner entry and scale set on the server. It runs under an account of its own, as a user service because of [SELinux](#selinux-hosts). Do not use forgehand's account: if its user manager died, both would stop.
 
-Copy the plugin to where that account can read it. Replace `PLUGIN` with the path that `sudo -H gitlab-runner fleeting list` prints. With forgehand alone, `PLUGIN` is the `plugin` file of that version under its `FLEETING_PLUGIN_PATH`:
+Copy the plugin to where that account can read it. Replace `PLUGIN` with the path that `gitlab-runner fleeting list` printed when you installed the plugin. With forgehand alone, `PLUGIN` is the `plugin` file of that version under its `FLEETING_PLUGIN_PATH`:
 
 ```sh
 sudo install -m 0755 PLUGIN /usr/local/bin/fleeting-plugin-libvirt
@@ -99,6 +134,7 @@ curl -fO https://gitlab.com/dunn.dev/fleeting-plugin-libvirt/-/raw/main/examples
 curl -fO https://gitlab.com/dunn.dev/fleeting-plugin-libvirt/-/raw/main/examples/fleeting-plugin-libvirt-reap.timer
 sudo useradd --system --create-home --home-dir /var/srv/vm-reap --groups libvirt vm-reap
 sudo loginctl enable-linger vm-reap
+sudo systemctl start user@$(id -u vm-reap).service
 sudo -u vm-reap mkdir -p ~vm-reap/.config/systemd/user
 sudo install -o vm-reap -m 0644 fleeting-plugin-libvirt-reap.service fleeting-plugin-libvirt-reap.timer ~vm-reap/.config/systemd/user/
 sudo -u vm-reap XDG_RUNTIME_DIR=/run/user/$(id -u vm-reap) systemctl --user enable --now fleeting-plugin-libvirt-reap.timer

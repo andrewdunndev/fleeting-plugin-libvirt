@@ -1,0 +1,13 @@
+[Unit]
+Description=GitLab Runner
+Documentation=https://gitlab.com/dunn.dev/fleeting-plugin-libvirt
+
+# A user service, because libvirt refuses a system service where SELinux is enforcing.
+# docs/operations.md says how to install it.
+[Service]
+ExecStart=/usr/bin/gitlab-runner run --config %h/.gitlab-runner/config.toml --working-directory %h
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
