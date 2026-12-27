@@ -148,6 +148,13 @@ sudo -u vm-reap /usr/local/bin/fleeting-plugin-libvirt reap
 
 It prints a line for each VM it deletes, and for each VM of the plugin without a lease. It prints nothing when there is nothing to do, and exits with 1 when it could not judge or delete a VM. For another libvirt socket, add `-uri` with [its address](configuration.md#another-libvirt-socket).
 
+When a run of the timer fails, the service stays in the state `failed` until a later run succeeds, and what `reap` printed is in the server's journal. Nothing else reports it. To look at the state and the journal:
+
+```sh
+sudo -u vm-reap XDG_RUNTIME_DIR=/run/user/$(id -u vm-reap) systemctl --user status fleeting-plugin-libvirt-reap.service
+sudo journalctl _SYSTEMD_USER_UNIT=fleeting-plugin-libvirt-reap.service
+```
+
 After an upgrade of the plugin, copy it again with the first command.
 
 **Before you go back to a plugin older than 0.3.0, disable the timer.** An older plugin takes over VMs with a lease but does not renew it, so the reaper would delete VMs in use:
