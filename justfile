@@ -1,3 +1,6 @@
+# The everyday gate, which CI runs as it is.
+check: lint test
+
 test:
     go test -race -p 4 -timeout 2m ./...
 
