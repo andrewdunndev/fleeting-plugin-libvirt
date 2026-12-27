@@ -58,8 +58,9 @@ type InstanceGroup struct {
 	reserved map[string]struct{}
 	// groupPeers maps each pool address to the members of its IOMMU group.
 	groupPeers map[string][]string
-	// A refusal closes creates until holdUntil; each consecutive refusal but
-	// one for memory doubles the window. held is the refusal that opened it.
+	// A refusal closes creates until holdUntil. Only a lock timeout or a killed
+	// admit_command doubles the window each time; every other refusal holds a
+	// flat refusalBackoff. held is the refusal that opened it.
 	holdUntil time.Time
 	holdSteps int
 	held      error

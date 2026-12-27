@@ -2,8 +2,8 @@
 # usage: vm-suite.sh FORGEHAND_CHECKOUT
 #
 # Starts a real libvirt in a privileged Fedora CI container that has /dev/kvm.
-# On nested VMs it then runs TestProvisioning, and forgehand's internal/vmtest
-# with this plugin. It installs packages and changes system state, so it is
+# On nested VMs it then runs TestProvisioning, TestFilterAndTPM, and forgehand's
+# internal/vmtest with this plugin. It installs packages and changes system state, so it is
 # only for a throwaway machine. Both projects run it in CI. With VM_SUITE_SHORT
 # set it leaves out the tests that wait minutes for a lease to run out.
 set -euo pipefail
@@ -38,9 +38,11 @@ git -C "$forgehand" log -1 --format='forgehand %h %s'
 
 [[ -c /dev/kvm ]] || die "/dev/kvm is missing; the suite does not fall back to emulation"
 
+# The filter driver needs ebtables. Without iptables-nft, dnf picks the legacy one,
+# whose kernel module the container cannot load.
 dnf install -y -q --setopt=install_weak_deps=False --setopt=minrate=1M --setopt=timeout=15 \
-  libvirt-client libvirt-daemon-driver-network libvirt-daemon-driver-qemu libvirt-daemon-driver-storage-core \
-  libvirt-daemon-log libvirt-daemon-proxy qemu-kvm-core edk2-ovmf dnsmasq >/dev/null
+  libvirt-client libvirt-daemon-config-nwfilter libvirt-daemon-driver-network libvirt-daemon-driver-nwfilter libvirt-daemon-driver-qemu libvirt-daemon-driver-storage-core \
+  libvirt-daemon-log libvirt-daemon-proxy qemu-kvm-core edk2-ovmf dnsmasq iptables-nft swtpm swtpm-tools >/dev/null
 
 image_ok() { echo "$image_sha256  $pool/$image" | sha256sum --check --status; }
 
@@ -70,24 +72,27 @@ done </sys/fs/cgroup/cgroup.procs
 # The log setting is exported for the test that starts virtqemud again.
 virtlogd --daemon
 export LIBVIRT_LOG_OUTPUTS="3:file:$logs/daemons.log"
-for daemon in virtnetworkd virtstoraged virtqemud virtproxyd; do
+for daemon in virtnetworkd virtnwfilterd virtstoraged virtqemud virtproxyd; do
   "$daemon" --daemon
 done
 export LIBVIRT_DEFAULT_URI=qemu:///system
 
 virsh pool-create-as images dir --target "$pool"
 # Not libvirt's stock network: its subnet can hide the job's own DNS server.
+# DHCP leaves out the last address, which TestFilterAndTPM takes unasked.
 virsh net-create /dev/stdin <<'XML'
 <network>
   <name>default</name>
   <ip address='192.0.2.1' netmask='255.255.255.0'>
-    <dhcp><range start='192.0.2.2' end='192.0.2.254'/></dhcp>
+    <dhcp><range start='192.0.2.2' end='192.0.2.253'/></dhcp>
   </ip>
 </network>
 XML
 
 export FLEETING_LIBVIRT_BASE_VOLUME=$image
 export FLEETING_LIBVIRT_NVRAM_TEMPLATE=$nvram
+export FLEETING_LIBVIRT_DHCP_SERVER=192.0.2.1
+export FLEETING_LIBVIRT_SPOOFED_ADDRESS=192.0.2.254
 export FORGEHAND_LIBVIRT_PLUGIN=/tmp/fleeting-plugin-libvirt
 go build -o "$FORGEHAND_LIBVIRT_PLUGIN" ./cmd/fleeting-plugin-libvirt
 
@@ -110,6 +115,7 @@ run() {
   ((vms > before)) || die "no VM ran in $*"
 }
 run . 5m -run '^TestProvisioning$' ./cmd/fleeting-plugin-libvirt
+run . 5m -run '^TestFilterAndTPM$' ./cmd/fleeting-plugin-libvirt
 # The slow tests run at once. They wait far more than they compute.
 run "$forgehand" 20m -parallel 8 ./internal/vmtest
 

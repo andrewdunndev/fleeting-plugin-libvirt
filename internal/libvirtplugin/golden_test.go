@@ -389,8 +389,8 @@ const realNodeDevXML = `<device>
     <bus>3</bus>
     <slot>0</slot>
     <function>0</function>
-    <product id='0x2684'>AD102 [GeForce RTX 4090]</product>
-    <vendor id='0x10de'>NVIDIA Corporation</vendor>
+    <product id='0x0001'>Example GPU</product>
+    <vendor id='0x1234'>Example Corporation</vendor>
     <iommuGroup number='14'>
       <address domain='0x0000' bus='0x03' slot='0x00' function='0x0'/>
       <address domain='0x0000' bus='0x03' slot='0x00' function='0x1'/>

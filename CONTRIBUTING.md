@@ -17,16 +17,17 @@ GitHub pull requests land through GitLab; the mirror then marks them merged.
 hypervisor is needed: tests run against a fake of the small `Client` interface.
 
 ```
-just test
-just lint
+just check   lint, vet, and the unit tests with the race detector
 just build   writes bin/fleeting-plugin-libvirt
 ```
 
 To run that build, set `plugin` to its path.
 
-Run `just lint` and `just test` before opening a merge request.
+Run `just check` before opening a merge request. CI runs the same command. The slow suites are apart from it: `just integration`, and the CI jobs `libvirtd` and `vm-suite`.
 
-`just integration` runs fleeting's provisioning harness against a real libvirt host and skips unless `FLEETING_LIBVIRT_BASE_VOLUME` is set. It also reads `FLEETING_LIBVIRT_URI`, `FLEETING_LIBVIRT_POOL` (`images`), `FLEETING_LIBVIRT_NAME_PREFIX` (`itest-`), `FLEETING_LIBVIRT_NETWORK` (`default`) and `FLEETING_LIBVIRT_SSH_USERNAME` (`root`). The base volume must boot a guest that accepts that SSH login; the test creates and deletes up to three instances, and a failed run removes the instances it created under the name prefix, so the prefix must not match anything else on the host. A run stopped by the test timeout cannot clean up; remove its `itest-` domains and volumes by hand. The CI job `vm-suite` runs the same test on nested VMs, and then forgehand's, through `scripts/vm-suite.sh`, which is only for a throwaway machine.
+`just integration` runs fleeting's provisioning harness against a real libvirt host and skips unless `FLEETING_LIBVIRT_BASE_VOLUME` is set. It also reads `FLEETING_LIBVIRT_URI`, `FLEETING_LIBVIRT_POOL` (`images`), `FLEETING_LIBVIRT_NAME_PREFIX` (`itest-`), `FLEETING_LIBVIRT_NETWORK` (`default`) and `FLEETING_LIBVIRT_SSH_USERNAME` (`root`). The base volume must boot a guest that accepts that SSH login; the test creates and deletes up to three instances, and a failed run removes the instances it created under the name prefix, so the prefix must not match anything else on the host. A run stopped by the test timeout cannot clean up; remove its `itest-` domains and volumes by hand. The CI job `vm-suite` runs the same test on nested VMs, and then forgehand's, through `scripts/vm-suite.sh`, which is only for a throwaway machine. Between the two it runs `TestFilterAndTPM`, which boots a VM behind the `clean-traffic` filter and one with a TPM.
+
+CI does not cover `pci_devices`, which needs a real device, or `secure_boot`, whose guest can hang under nested virtualization. Unit tests check the XML for both. Try a change to either on a real server.
 
 Setting `FLEETING_LIBVIRT_LIBVIRTD` to a libvirtd binary makes `just test` start two private libvirtds on temporary sockets, the first proxying to the second, kill each under concurrent calls and check that the client redials. It also writes and reads back VM leases through libvirt's test driver. The CI job `libvirtd` runs it as root.
 
