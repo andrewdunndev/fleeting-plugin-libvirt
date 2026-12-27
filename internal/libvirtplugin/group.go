@@ -173,16 +173,17 @@ func (g *InstanceGroup) isInflight(name string) bool {
 }
 
 // After a refusal Increase answers from the last refusal, without running
-// admit_command, for refusalBackoff doubling per consecutive refusal up to
-// refusalBackoffMax. A successful create resets it. A refusal for memory holds
-// for refusalBackoff only and does not count, since waiting for memory is
-// normal and a long hold would leave freed memory idle.
+// admit_command, for refusalBackoff: waiting for room is normal, and a longer
+// hold would leave freed room idle. Only after a lock timeout or a killed
+// admit_command, which held up everyone at lock_file, does the hold double each
+// time, up to refusalBackoffMax. A successful create resets that.
 var refusalBackoff = 15 * time.Second
 
 const refusalBackoffMax = 5 * time.Minute
 
 var (
 	errAdmissionRefused = errors.New("admission refused")
+	errAdmitKilled      = errors.New("admit_command did not finish")
 	errNoDevice         = errors.New("no free device in plugin_config.pci_devices; running VMs hold them all: wait for one to end, add an address, or lower max_instances")
 )
 
@@ -284,7 +285,7 @@ func (g *InstanceGroup) holdRefusals(err error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	d := refusalBackoff
-	if !errors.Is(err, errNoMemory) {
+	if errors.Is(err, errLockTimedOut) || errors.Is(err, errAdmitKilled) {
 		for i := 0; i < g.holdSteps && d < refusalBackoffMax; i++ {
 			d *= 2
 		}
@@ -536,7 +537,7 @@ func (g *InstanceGroup) admit(ctx context.Context, name string) error {
 		return fmt.Errorf("admission for %s: admit_command was killed: %w", name, ctx.Err())
 	}
 	if deadline.Err() != nil {
-		return fmt.Errorf("%w for %s: admit_command did not finish in %s and was killed (%s)", errAdmissionRefused, name, admitTimeout, msg)
+		return fmt.Errorf("%w for %s: %w in %s and was killed (%s)", errAdmissionRefused, name, errAdmitKilled, admitTimeout, msg)
 	}
 	return fmt.Errorf("%w for %s: admit_command: %v (%s)", errAdmissionRefused, name, err, msg)
 }
