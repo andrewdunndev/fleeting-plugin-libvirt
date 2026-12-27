@@ -232,7 +232,7 @@ func TestMemoryRefusalHoldsFlat(t *testing.T) {
 			}
 			time.Sleep(refusalBackoff)
 		}
-		g.holdRefusals(errAdmissionRefused)
+		g.holdRefusals(errLockTimedOut)
 		if got := time.Until(g.holdUntil); got != refusalBackoff {
 			t.Fatalf("memory refusals lengthened the next hold to %v", got)
 		}

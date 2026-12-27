@@ -104,7 +104,7 @@ An entry waits up to five minutes for `lock_file`, then the create is refused.
 
 ### Holds after a refusal
 
-The plugin does not try again at once when a VM was refused, the wait for `lock_file` timed out or no PCI device was free. It holds new creates for 15 seconds, and twice as long after each further refusal, up to five minutes. A refusal for memory always holds for 15 seconds. A successful create ends the series.
+The plugin does not try again at once when a VM was refused, the wait for `lock_file` timed out or no PCI device was free. It holds new creates for 15 seconds, so a VM starts soon after there is room. When something is stuck, because the wait for `lock_file` timed out or `admit_command` was killed, each further hold is twice as long, up to five minutes. A successful create ends the series.
 
 During a hold, creates fail with `creates held for TIME after a refusal: CAUSE`. TIME is what remains, and CAUSE is the refusal to fix. VMs that were already started in the same request stay.
 

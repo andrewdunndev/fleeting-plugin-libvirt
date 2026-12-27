@@ -1153,7 +1153,7 @@ func TestHungAdmitCommandIsKilledAndReleasesLock(t *testing.T) {
 	g, f := newGroup(t, c, false)
 	start := time.Now()
 	n, err := g.Increase(context.Background(), 4)
-	if n != 0 || !errors.Is(err, errAdmissionRefused) || !strings.Contains(err.Error(), "did not finish") || !strings.Contains(err.Error(), "waiting for room") {
+	if n != 0 || !errors.Is(err, errAdmissionRefused) || !errors.Is(err, errAdmitKilled) || !strings.Contains(err.Error(), "did not finish in ") || !strings.Contains(err.Error(), "waiting for room") {
 		t.Fatalf("Increase = %d, %v", n, err)
 	}
 	if got, err := os.ReadFile(runs); err != nil || string(got) != "run\n" {
@@ -1908,7 +1908,7 @@ func TestHeldRefusalDoesNotRunAdmitCommand(t *testing.T) {
 	}
 }
 
-func TestRefusalBackoffHoldsAndGrows(t *testing.T) {
+func TestNoFreeDeviceHoldsFlat(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		productionBackoff(t)
 		f := pciHost()
@@ -1928,17 +1928,39 @@ func TestRefusalBackoffHoldsAndGrows(t *testing.T) {
 			time.Sleep(time.Nanosecond)
 		}
 		f.outside("lab", devA)
-		refusedFor(refusalBackoff)
-		refusedFor(2 * refusalBackoff)
-		refusedFor(4 * refusalBackoff)
+		for range 3 {
+			refusedFor(refusalBackoff)
+		}
 		f.drop("lab")
 		if n, err := g.Increase(context.Background(), 1); n != 1 || err != nil {
 			t.Fatalf("after the device came free: %d, %v", n, err)
 		}
-		// The pool is used up now, and the success started the windows over.
-		refusedFor(refusalBackoff)
-		refusedFor(2 * refusalBackoff)
 	})
+}
+
+func TestAdmitCommandRefusalHoldsFlat(t *testing.T) {
+	productionBackoff(t)
+	dir := t.TempDir()
+	room := filepath.Join(dir, "room")
+	c := baseConfig()
+	c.AdmitCommand = "test -e " + room
+	c.LockFile = filepath.Join(dir, "lock")
+	g, _ := newGroup(t, c, false)
+	for i := range 5 {
+		if n, err := g.Increase(context.Background(), 1); n != 0 || !errors.Is(err, errAdmissionRefused) || strings.Contains(err.Error(), "held for") {
+			t.Fatalf("refusal %d: %d, %v", i, n, err)
+		}
+		if left := time.Until(g.holdUntil); left > refusalBackoff || g.heldRefusal() == nil {
+			t.Fatalf("refusal %d holds for %v, want %v", i, left, refusalBackoff)
+		}
+		g.holdUntil = time.Now() // the window passes
+	}
+	if err := os.WriteFile(room, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := g.Increase(context.Background(), 1); n != 1 || err != nil {
+		t.Fatalf("with room: %d, %v", n, err)
+	}
 }
 
 func TestRefusalAfterCreateStillHolds(t *testing.T) {
@@ -1957,20 +1979,28 @@ func TestRefusalAfterCreateStillHolds(t *testing.T) {
 	}
 }
 
-func TestRefusalBackoffDoublesToCap(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		productionBackoff(t)
-		g, _ := newGroup(t, baseConfig(), false)
-		var got []time.Duration
-		for range 7 {
-			g.holdRefusals(errAdmissionRefused)
-			got = append(got, time.Until(g.holdUntil))
-		}
-		want := []time.Duration{15, 30, 60, 120, 240, 300, 300}
-		for i, w := range want {
-			if got[i] != w*time.Second {
-				t.Fatalf("window %d = %v, want %v", i, got[i], w*time.Second)
+func TestStuckHoldDoublesToCap(t *testing.T) {
+	for _, stuck := range []error{errLockTimedOut, errAdmitKilled} {
+		synctest.Test(t, func(t *testing.T) {
+			productionBackoff(t)
+			g, _ := newGroup(t, baseConfig(), false)
+			for i, want := range []time.Duration{15, 30, 60, 120, 240, 300, 300} {
+				g.holdRefusals(fmt.Errorf("wrapped: %w", stuck))
+				if got := time.Until(g.holdUntil); got != want*time.Second {
+					t.Fatalf("%v: window %d = %v, want %v", stuck, i, got, want*time.Second)
+				}
 			}
-		}
-	})
+			if n, err := g.Increase(context.Background(), 1); n != 0 || err == nil {
+				t.Fatalf("not held: %d, %v", n, err)
+			}
+			time.Sleep(refusalBackoffMax)
+			if n, err := g.Increase(context.Background(), 1); n != 1 || err != nil {
+				t.Fatalf("after the hold: %d, %v", n, err)
+			}
+			g.holdRefusals(stuck)
+			if got := time.Until(g.holdUntil); got != refusalBackoff {
+				t.Fatalf("a create did not start the windows over: %v", got)
+			}
+		})
+	}
 }
