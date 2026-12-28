@@ -267,8 +267,8 @@ func TestAllocatorExhaustionCleansVolumes(t *testing.T) {
 	f2 := pciHost()
 	f2.outside("held", devA)
 	g2 := startPool(t, f2, devA)
-	if n, err := g2.Increase(context.Background(), 1); n != 0 || !errors.Is(err, errNoDevice) {
-		t.Fatalf("n=%d err=%v", n, err)
+	if n, err := g2.Increase(context.Background(), 1); n != 0 || !errors.Is(err, errNoDevice) || !strings.HasPrefix(err.Error(), "admission refused for job-") {
+		t.Fatalf("n=%d err=%v, want an admission refusal", n, err)
 	}
 	if got := f2.volumeNames(); len(got) != 0 {
 		t.Fatalf("volumes made without a device: %v", got)
@@ -292,7 +292,7 @@ func TestAllocatorClaimFailsClosedOnActiveReadError(t *testing.T) {
 	if len(f.createdVolumes) != 0 || len(f.domains) != 0 {
 		t.Fatalf("instance started without a device: volumes %v domains %d", f.createdVolumes, len(f.domains))
 	}
-	if _, err := g.claimDevice(context.Background(), map[string]bool{}); err == nil {
+	if _, err := g.claimDevice(context.Background(), "job-x", map[string]bool{}); err == nil {
 		t.Fatal("claim succeeded on a failed read")
 	}
 	if len(g.reserved) != 0 {
@@ -357,7 +357,7 @@ func TestAllocatorConcurrentClaimsAreDistinct(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			a, err := g.claimDevice(context.Background(), map[string]bool{})
+			a, err := g.claimDevice(context.Background(), "job-x", map[string]bool{})
 			if err != nil {
 				t.Error(err)
 				return
@@ -392,7 +392,7 @@ func TestAllocatorUsedSetReadUnderReservationLock(t *testing.T) {
 			}
 			go func() {
 				defer close(done)
-				other, _ = g.claimDevice(context.Background(), map[string]bool{})
+				other, _ = g.claimDevice(context.Background(), "job-x", map[string]bool{})
 				f.outside("started", other)
 				g.releaseDevice(other)
 			}()
@@ -401,7 +401,7 @@ func TestAllocatorUsedSetReadUnderReservationLock(t *testing.T) {
 			}
 		}
 	}
-	first, err := g.claimDevice(context.Background(), map[string]bool{})
+	first, err := g.claimDevice(context.Background(), "job-x", map[string]bool{})
 	if err != nil {
 		t.Fatal(err)
 	}
