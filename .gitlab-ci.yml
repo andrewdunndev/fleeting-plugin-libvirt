@@ -62,12 +62,13 @@ include:
       stage: publish
       github_repo: andrewdunndev/fleeting-plugin-libvirt
 
-# The docs name the minor version, which this compares with the tag.
+# The docs name the minor version, which this compares with the tag. A release
+# candidate such as v0.5.0-rc.1 is tagged before the docs name its version.
 docs-version:
   stage: lint
   image: registry.gitlab.com/dunn.dev/pipeline/ci-go:5
   rules:
-    - if: $CI_COMMIT_TAG
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
   script:
     - want="fleeting-plugin-libvirt:$(echo "${CI_COMMIT_TAG#v}" | cut -d. -f1,2)"
     - got="$(grep -rhoE 'fleeting-plugin-libvirt:[0-9][0-9.]*' README.md docs examples | sort -u)"
@@ -138,7 +139,19 @@ release-oci:
     - go install "$FLEETING_ARTIFACT"
     - FA="$(go env GOPATH)/bin/fleeting-artifact"
     - $FA login -username "$CI_REGISTRY_USER" -password "$CI_REGISTRY_PASSWORD" "$CI_REGISTRY"
-    - IMAGE_DIGEST="$($FA release -dir dist "$CI_REGISTRY_IMAGE:${CI_COMMIT_TAG#v}")"
+    # `release` also moves latest and the major and minor tags, for a candidate
+    # too. So a candidate goes to a repository of its own, and only its exact
+    # tag is copied from there.
+    - |
+      version="${CI_COMMIT_TAG#v}"
+      case "$version" in
+        *-*)
+          staged="$($FA release -dir dist "$CI_REGISTRY_IMAGE/candidate:$version")"
+          cosign copy --force "$staged" "$CI_REGISTRY_IMAGE:$version"
+          IMAGE_DIGEST="$CI_REGISTRY_IMAGE@${staged#*@}"
+          ;;
+        *) IMAGE_DIGEST="$($FA release -dir dist "$CI_REGISTRY_IMAGE:$version")" ;;
+      esac
     - just --justfile /opt/dunn-pipeline/justfile image-sign "$IMAGE_DIGEST"
   # The SBOM and provenance jobs read the program that the image holds. Both name
   # their files after it, so a second architecture needs names of its own.

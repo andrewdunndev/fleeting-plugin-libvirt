@@ -40,7 +40,8 @@ Setting `FLEETING_LIBVIRT_LIBVIRTD` to a libvirtd binary makes `just test` start
 - Each `plugin_config` key has one row in `docs/configuration.md`, and the quick
   start uses the image that `scripts/vm-suite.sh` boots. Tests check both.
 - The README names the minor version, such as `:0.4`. Change it before you tag a
-  new minor version, or the tag's pipeline fails.
+  new minor version, or the tag's pipeline fails. A candidate such as
+  `v0.5.0-rc.1` needs no change, and moves neither `:latest` nor `:0.5`.
 - Comments are sparse and explain why, never history.
 - Tests assert something that fails when the behavior breaks; check a new test
   by breaking the code under it.
