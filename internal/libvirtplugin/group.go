@@ -259,7 +259,7 @@ func (g *InstanceGroup) Increase(ctx context.Context, n int) (int, error) {
 		}
 		if err := g.createOne(ctx, tried); err != nil {
 			errs = append(errs, err)
-			if errors.Is(err, errAdmissionRefused) || errors.Is(err, errLockTimedOut) || errors.Is(err, errNoDevice) {
+			if errors.Is(err, errAdmissionRefused) || errors.Is(err, errLockTimedOut) {
 				g.holdRefusals(err)
 				break
 			}
@@ -339,7 +339,7 @@ func (g *InstanceGroup) createOne(ctx context.Context, tried map[string]bool) er
 
 	var dev string
 	if len(g.PCIDevices) > 0 {
-		if dev, err = g.claimDevice(ctx, tried); err != nil {
+		if dev, err = g.claimDevice(ctx, name, tried); err != nil {
 			return err
 		}
 		defer func() { g.releaseDevice(dev) }()
@@ -401,7 +401,7 @@ func (g *InstanceGroup) createOne(ctx context.Context, tried map[string]bool) er
 		tried[dev] = true
 		g.releaseDevice(dev)
 		dev = ""
-		if dev, err = g.claimDevice(ctx, tried); err != nil {
+		if dev, err = g.claimDevice(ctx, name, tried); err != nil {
 			g.removeVolumes(ctx, name)
 			return err
 		}
@@ -445,8 +445,9 @@ func (g *InstanceGroup) deviceHeld(addr string, used map[string]bool) bool {
 }
 
 // claimDevice reads the used set and reserves the first free pool address in
-// one critical section.
-func (g *InstanceGroup) claimDevice(ctx context.Context, tried map[string]bool) (string, error) {
+// one critical section. A pool in use is an admission refusal, by which a daemon
+// tells a wait for room from a fault.
+func (g *InstanceGroup) claimDevice(ctx context.Context, name string, tried map[string]bool) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	used, err := g.usedDevices(ctx)
@@ -460,7 +461,7 @@ func (g *InstanceGroup) claimDevice(ctx context.Context, tried map[string]bool) 
 		g.reserved[a] = struct{}{}
 		return a, nil
 	}
-	return "", errNoDevice
+	return "", fmt.Errorf("%w for %s: %w", errAdmissionRefused, name, errNoDevice)
 }
 
 func (g *InstanceGroup) releaseDevice(addr string) {
