@@ -57,7 +57,7 @@ func (g *InstanceGroup) checkPCI(ctx context.Context, client Client) error {
 	for _, a := range g.PCIDevices {
 		d, err := readNodeDevice(ctx, client, a)
 		if err != nil {
-			return fmt.Errorf("plugin_config.pci_devices %s: %w; check the address and that the device is present", a, err)
+			return fmt.Errorf("plugin_config.pci_devices %s: %w; check the address, that the device is present, and that libvirt's node-device driver is installed (libvirt-daemon-driver-nodedev where libvirt comes in parts)", a, err)
 		}
 		if d.Driver != driverVFIO {
 			return fmt.Errorf("plugin_config.pci_devices %s is bound to %q, not %s; bind it to %s on the host before starting", a, d.Driver, driverVFIO, driverVFIO)
