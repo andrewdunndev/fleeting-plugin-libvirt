@@ -142,6 +142,9 @@ What the server needs, which the plugin checks when it starts:
 - Each device in the list is bound to the driver `vfio-pci` at boot. So is every other device in its group, except PCI bridges.
 - No two devices in the list share a group. A virtual function of an SR-IOV card is an ordinary address here.
 - `uri` is not a session URI.
+- libvirt has its node-device driver. Fedora's package `libvirt` brings it. A server with only some of libvirt's packages needs `libvirt-daemon-driver-nodedev` too. Without it, the plugin says `reading node device` and tells you to check the address, although the address is right. `sudo virsh nodedev-list --cap pci` must list the device.
+
+If one of these is missing, the plugin does not start, and no VM of that runner does either. A device that is back on its normal driver after a reboot is enough for that.
 
 Set the runner's `max_instances` to at most the number of devices. The runner refuses a higher number, because the plugin reports the size of the list, or `max_size` when that is smaller.
 
