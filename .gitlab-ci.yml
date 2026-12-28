@@ -147,7 +147,7 @@ release-oci:
       case "$version" in
         *-*)
           staged="$($FA release -dir dist "$CI_REGISTRY_IMAGE/candidate:$version")"
-          cosign copy "$staged" "$CI_REGISTRY_IMAGE:$version"
+          cosign copy --force "$staged" "$CI_REGISTRY_IMAGE:$version"
           IMAGE_DIGEST="$CI_REGISTRY_IMAGE@${staged#*@}"
           ;;
         *) IMAGE_DIGEST="$($FA release -dir dist "$CI_REGISTRY_IMAGE:$version")" ;;
