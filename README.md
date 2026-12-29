@@ -71,7 +71,7 @@ concurrent = 2
   cache_dir = "/root/cache"   # in the VM
 
   [runners.autoscaler]
-    plugin = "registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.4"
+    plugin = "registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.5"
     capacity_per_instance = 1 # one job at a time in a VM
     max_use_count = 1         # and never a second one
     max_instances = 2         # the most VMs at once
@@ -167,10 +167,23 @@ Releases from 0.2.1 on are signed with the key below. For an older one, use the 
 cosign verify \
   --key https://gitlab.com/dunn.dev/pipeline/-/raw/main/containers/estate.pub \
   --insecure-ignore-tlog=true \
-  registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.4
+  registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.5
 ```
 
 cosign warns about the transparency log, a public record of signatures, because these signatures are not entered there.
+
+From 0.5.0 on, a release also has provenance, the signed record of which commit and which CI job built the plugin, and an SBOM, the list of its dependencies, `plugin.sbom.json` on the release page. Both cover the plugin file, not the image around it. To check the installed file, replace PATH with the path that `fleeting list` printed, and set `VERSION` to the release's tag:
+
+```sh
+VERSION=v0.5.0
+curl -fLO "https://gitlab.com/api/v4/projects/dunn.dev%2Ffleeting-plugin-libvirt/packages/generic/provenance/$VERSION/plugin.bundle"
+sudo cat PATH > plugin
+cosign verify-blob-attestation plugin --bundle plugin.bundle --type slsaprovenance1 \
+  --key https://gitlab.com/dunn.dev/pipeline/-/raw/main/containers/estate.pub \
+  --insecure-ignore-tlog=true
+```
+
+It prints `Verified OK`.
 
 ## Help
 
