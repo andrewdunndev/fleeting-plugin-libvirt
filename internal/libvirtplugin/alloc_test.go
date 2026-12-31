@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/hashicorp/go-hclog"
 	"gitlab.com/gitlab-org/fleeting/fleeting/provider"
@@ -428,5 +429,120 @@ func TestAllocatorBusyFallbackOnGroupMember(t *testing.T) {
 	}
 	if got := f.devicesOf(t); !slices.Equal(got, []string{devB}) {
 		t.Fatalf("devices %v", got)
+	}
+}
+
+func TestAllocatorSkipsLostDevice(t *testing.T) {
+	for name, tc := range map[string]struct {
+		lose func(*fakeClient)
+		want string
+	}{
+		"host driver": {func(f *fakeClient) {
+			f.nodeDevices["pci_0000_03_00_0"] = nodeXML("e1000e", "0x020000", 1, devA)
+		}, `0000:03:00.0 is bound to "e1000e", not vfio-pci`},
+		"gone": {func(f *fakeClient) { delete(f.nodeDevices, "pci_0000_03_00_0") }, "reading node device pci_0000_03_00_0"},
+		"peer on host driver": {func(f *fakeClient) {
+			f.nodeDevices["pci_0000_03_00_0"] = nodeXML("vfio-pci", "0x020000", 1, devA, peerP)
+			f.nodeDevices["pci_0000_03_00_1"] = nodeXML("e1000e", "0x020000", 1, devA, peerP)
+		}, `peer 0000:03:00.1 is bound to "e1000e"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := pciHost()
+			g := startPool(t, f, devA, devB)
+			var log strings.Builder
+			g.log = hclog.New(&hclog.LoggerOptions{Output: &log})
+			tc.lose(f)
+			if n, err := g.Increase(context.Background(), 1); n != 1 || err != nil {
+				t.Fatalf("n=%d err=%v", n, err)
+			}
+			if got := f.devicesOf(t); !slices.Equal(got, []string{devB}) {
+				t.Fatalf("devices %v", got)
+			}
+			if !strings.Contains(log.String(), "skipping PCI devices") {
+				t.Errorf("the lost device is not logged: %s", log.String())
+			}
+			n, err := g.Increase(context.Background(), 1)
+			if n != 0 || !errors.Is(err, errAdmissionRefused) || !errors.Is(err, errNoDevice) || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("n=%d err=%v, want a refusal that names the lost device", n, err)
+			}
+			if len(f.createdVolumes) != 1 || len(f.deletedVolumes) != 0 || len(g.reserved) != 0 {
+				t.Fatalf("created %v, deleted %v, reserved %v", f.createdVolumes, f.deletedVolumes, g.reserved)
+			}
+		})
+	}
+}
+
+func TestAllocatorAllDevicesLost(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		productionBackoff(t)
+		f := pciHost()
+		g := startPool(t, f, devA, devB)
+		f.nodeDevices["pci_0000_03_00_0"] = nodeXML("e1000e", "0x020000", 1, devA)
+		f.nodeDevices["pci_0000_04_00_0"] = nodeXML("", "0x020000", 2, devB)
+		n, err := g.Increase(context.Background(), 1)
+		if n != 0 || err == nil || errors.Is(err, errAdmissionRefused) || errors.Is(err, errNoDevice) {
+			t.Fatalf("n=%d err=%v, want a fault", n, err)
+		}
+		want := `plugin_config.pci_devices 0000:03:00.0 is bound to "e1000e", not vfio-pci; bind it to vfio-pci on the host; plugin_config.pci_devices 0000:04:00.0 is bound to "", not vfio-pci; bind it to vfio-pci on the host`
+		if err.Error() != want {
+			t.Fatalf("got  %v\nwant %s", err, want)
+		}
+		if len(f.createdVolumes) != 0 || len(f.deletedVolumes) != 0 || len(g.reserved) != 0 {
+			t.Fatalf("created %v, deleted %v, reserved %v", f.createdVolumes, f.deletedVolumes, g.reserved)
+		}
+		f.nodeDevices["pci_0000_03_00_0"] = nodeXML("vfio-pci", "0x020000", 1, devA)
+		if n, err := g.Increase(context.Background(), 1); n != 1 || err != nil {
+			t.Fatalf("a device that came back is not used at once: n=%d err=%v", n, err)
+		}
+	})
+}
+
+func TestAllocatorLostBesideReservedIsRefusal(t *testing.T) {
+	f := pciHost()
+	g := startPool(t, f, devA, devB)
+	if a, err := g.claimDevice(context.Background(), "job-x", map[string]bool{}); a != devA || err != nil {
+		t.Fatalf("claimed %q, %v", a, err)
+	}
+	delete(f.nodeDevices, "pci_0000_04_00_0")
+	if _, err := g.claimDevice(context.Background(), "job-y", map[string]bool{}); !errors.Is(err, errNoDevice) || !strings.Contains(err.Error(), devB) {
+		t.Fatalf("err=%v", err)
+	}
+}
+
+// A device that someone took during this Increase and let go again is room to
+// come, unless it came back on another driver.
+func TestAllocatorTriedDeviceFreeAgain(t *testing.T) {
+	for driver, refused := range map[string]bool{"vfio-pci": true, "e1000e": false} {
+		t.Run(driver, func(t *testing.T) {
+			f := pciHost()
+			g := startPool(t, f, devA)
+			f.createHook = func(string) error {
+				f.outside("late", devA)
+				f.afterActiveRead = func() {
+					f.drop("late")
+					f.nodeDevices["pci_0000_03_00_0"] = nodeXML(driver, "0x020000", 1, devA)
+				}
+				return errors.New("busy")
+			}
+			n, err := g.Increase(context.Background(), 1)
+			if n != 0 || err == nil || errors.Is(err, errAdmissionRefused) != refused {
+				t.Fatalf("n=%d err=%v, want refused=%v", n, err, refused)
+			}
+			if got := f.volumeNames(); len(got) != 0 || len(g.reserved) != 0 {
+				t.Fatalf("volumes %v, reserved %v", got, g.reserved)
+			}
+		})
+	}
+}
+
+func TestAllocatorCancelledCheckIsNoRefusal(t *testing.T) {
+	f := pciHost()
+	g := startPool(t, f, devA, devB)
+	f.outside("lab", devA)
+	delete(f.nodeDevices, "pci_0000_04_00_0")
+	ctx, cancel := context.WithCancel(context.Background())
+	f.afterActiveRead = cancel
+	if _, err := g.claimDevice(ctx, "job-x", map[string]bool{}); err == nil || errors.Is(err, errAdmissionRefused) {
+		t.Fatalf("err=%v", err)
 	}
 }

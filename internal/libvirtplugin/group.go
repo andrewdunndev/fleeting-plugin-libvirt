@@ -185,7 +185,7 @@ const refusalBackoffMax = 5 * time.Minute
 var (
 	errAdmissionRefused = errors.New("admission refused")
 	errAdmitKilled      = errors.New("admit_command did not finish")
-	errNoDevice         = errors.New("no free device in plugin_config.pci_devices; running VMs hold them all: wait for one to end, add an address, or lower max_instances")
+	errNoDevice         = errors.New("no free device in plugin_config.pci_devices; VMs hold all that are usable: wait for one to end, add an address, or lower max_instances")
 )
 
 func (g *InstanceGroup) newName() (string, error) {
@@ -444,9 +444,10 @@ func (g *InstanceGroup) deviceHeld(addr string, used map[string]bool) bool {
 	return false
 }
 
-// claimDevice reads the used set and reserves the first free pool address in
-// one critical section. A pool in use is an admission refusal, by which a daemon
-// tells a wait for room from a fault.
+// claimDevice reads the used set and reserves the first free pool address that
+// is fit for passthrough, in one critical section. A pool in use is an admission
+// refusal, by which a daemon tells a wait for room from a fault. A pool with
+// no device in use and none fit is a fault.
 func (g *InstanceGroup) claimDevice(ctx context.Context, name string, tried map[string]bool) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -454,14 +455,43 @@ func (g *InstanceGroup) claimDevice(ctx context.Context, name string, tried map[
 	if err != nil {
 		return "", err
 	}
+	busy := false
+	var unusable error
 	for _, a := range g.PCIDevices {
-		if _, held := g.reserved[a]; held || tried[a] || g.deviceHeld(a, used) {
+		if _, held := g.reserved[a]; held || g.deviceHeld(a, used) {
+			busy = true
 			continue
+		}
+		if err := checkDevice(ctx, g.client, a); err != nil {
+			if ctx.Err() != nil {
+				return "", err
+			}
+			if unusable == nil {
+				unusable = err
+			} else {
+				unusable = fmt.Errorf("%w; %w", unusable, err)
+			}
+			continue
+		}
+		// Taken during this Increase and free again: room for the next one.
+		if tried[a] {
+			busy = true
+			continue
+		}
+		if unusable != nil {
+			g.log.Warn("skipping PCI devices", "err", unusable)
 		}
 		g.reserved[a] = struct{}{}
 		return a, nil
 	}
-	return "", fmt.Errorf("%w for %s: %w", errAdmissionRefused, name, errNoDevice)
+	if !busy {
+		return "", unusable
+	}
+	err = fmt.Errorf("%w for %s: %w", errAdmissionRefused, name, errNoDevice)
+	if unusable != nil {
+		err = fmt.Errorf("%w; not usable: %w", err, unusable)
+	}
+	return "", err
 }
 
 func (g *InstanceGroup) releaseDevice(addr string) {
