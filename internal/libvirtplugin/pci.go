@@ -52,18 +52,11 @@ func (g *InstanceGroup) checkPCI(ctx context.Context, client Client) error {
 		pool[a] = true
 	}
 	groups := map[int]string{}
-	peers := map[string]nodeDevice{}
 	g.groupPeers = map[string][]string{}
 	for _, a := range g.PCIDevices {
-		d, err := readNodeDevice(ctx, client, a)
+		d, err := readPoolDevice(ctx, client, a)
 		if err != nil {
-			return fmt.Errorf("plugin_config.pci_devices %s: %w; check the address, that the device is present, and that libvirt's node-device driver is installed (libvirt-daemon-driver-nodedev where libvirt comes in parts)", a, err)
-		}
-		if d.Driver != driverVFIO {
-			return fmt.Errorf("plugin_config.pci_devices %s is bound to %q, not %s; bind it to %s on the host before starting", a, d.Driver, driverVFIO, driverVFIO)
-		}
-		if d.Group < 0 {
-			return fmt.Errorf("plugin_config.pci_devices %s is in no IOMMU group; enable the IOMMU on the host", a)
+			return err
 		}
 		if other, ok := groups[d.Group]; ok {
 			return fmt.Errorf("plugin_config.pci_devices %s and %s share IOMMU group %d; list one of them", other, a, d.Group)
@@ -71,25 +64,52 @@ func (g *InstanceGroup) checkPCI(ctx context.Context, client Client) error {
 		groups[d.Group] = a
 		g.groupPeers[a] = d.Peers
 		for _, p := range d.Peers {
-			if p == a {
-				continue
-			}
-			if pool[p] {
+			if p != a && pool[p] {
 				return fmt.Errorf("plugin_config.pci_devices %s and %s share IOMMU group %d; list one of them", a, p, d.Group)
 			}
-			pd, ok := peers[p]
-			if !ok {
-				if pd, err = readNodeDevice(ctx, client, p); err != nil {
-					return fmt.Errorf("plugin_config.pci_devices %s: IOMMU group peer %s: %w", a, p, err)
-				}
-				peers[p] = pd
-			}
-			if pciBridgeClass.MatchString(pd.Class) {
-				continue
-			}
-			if pd.Driver != driverVFIO {
-				return fmt.Errorf("plugin_config.pci_devices %s: IOMMU group peer %s is bound to %q, not %s; bind it to %s on the host", a, p, pd.Driver, driverVFIO, driverVFIO)
-			}
+		}
+		if err := checkPeers(ctx, client, a, d); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkDevice reports why a pool device cannot be passed through now. The host
+// can take a device back at any time after the start.
+func checkDevice(ctx context.Context, client Client, addr string) error {
+	d, err := readPoolDevice(ctx, client, addr)
+	if err != nil {
+		return err
+	}
+	return checkPeers(ctx, client, addr, d)
+}
+
+func readPoolDevice(ctx context.Context, client Client, addr string) (nodeDevice, error) {
+	d, err := readNodeDevice(ctx, client, addr)
+	if err != nil {
+		return d, fmt.Errorf("plugin_config.pci_devices %s: %w; check the address, that the device is present, and that libvirt's node-device driver is installed (libvirt-daemon-driver-nodedev where libvirt comes in parts)", addr, err)
+	}
+	if d.Driver != driverVFIO {
+		return d, fmt.Errorf("plugin_config.pci_devices %s is bound to %q, not %s; bind it to %s on the host", addr, d.Driver, driverVFIO, driverVFIO)
+	}
+	if d.Group < 0 {
+		return d, fmt.Errorf("plugin_config.pci_devices %s is in no IOMMU group; enable the IOMMU on the host", addr)
+	}
+	return d, nil
+}
+
+func checkPeers(ctx context.Context, client Client, addr string, d nodeDevice) error {
+	for _, p := range d.Peers {
+		if p == addr {
+			continue
+		}
+		pd, err := readNodeDevice(ctx, client, p)
+		if err != nil {
+			return fmt.Errorf("plugin_config.pci_devices %s: IOMMU group peer %s: %w", addr, p, err)
+		}
+		if !pciBridgeClass.MatchString(pd.Class) && pd.Driver != driverVFIO {
+			return fmt.Errorf("plugin_config.pci_devices %s: IOMMU group peer %s is bound to %q, not %s; bind it to %s on the host", addr, p, pd.Driver, driverVFIO, driverVFIO)
 		}
 	}
 	return nil

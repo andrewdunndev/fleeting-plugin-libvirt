@@ -146,9 +146,19 @@ What the server needs, which the plugin checks when it starts:
 
 If one of these is missing, the plugin does not start, and no VM of that runner does either. A device that is back on its normal driver after a reboot is enough for that.
 
+The `vfio-pci.ids` option binds by device ID, so it also takes any other device with the same ID. It has no effect when the normal driver takes the device first, for example in the initrd. A udev rule binds one device by its address. Put this in `/etc/udev/rules.d/70-vfio-pci.rules`, on one line, with your address:
+
+```
+ACTION=="add", SUBSYSTEM=="pci", KERNEL=="0000:03:00.0", DRIVER!="vfio-pci", ATTR{driver_override}="vfio-pci", RUN+="/usr/sbin/modprobe vfio-pci", RUN+="/bin/sh -c 'echo $kernel > /sys/bus/pci/devices/$kernel/driver/unbind; echo $kernel > /sys/bus/pci/drivers_probe'"
+```
+
+At boot, udev runs it for the device if `vfio-pci` does not have it yet. `driver_override` lets only `vfio-pci` bind the device. The commands load that driver, take the device from its current driver and have the kernel look for a driver again. Add one such line for each device in the list and for each other device in its group, except PCI bridges. **Do not name a device that the server itself needs**, such as its disk controller or its only network card.
+
 Set the runner's `max_instances` to at most the number of devices. The runner refuses a higher number, because the plugin reports the size of the list, or `max_size` when that is smaller.
 
 A device is free when no running VM on the server, from this plugin or not, uses it or another device in its group. The plugin reads this from libvirt each time, so a restart changes nothing. If all are in use, the create fails with `no free device in plugin_config.pci_devices`.
+
+Before each create, the plugin checks the driver of the device and its group again. It skips a device that is no longer on `vfio-pci`, and uses it again once it is back, without a restart. If no device in the list is usable, the create fails with the reason for each.
 
 ## Another libvirt socket
 
