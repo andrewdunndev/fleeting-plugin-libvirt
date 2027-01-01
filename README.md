@@ -71,7 +71,7 @@ concurrent = 2
   cache_dir = "/root/cache"   # in the VM
 
   [runners.autoscaler]
-    plugin = "registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.6"
+    plugin = "registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.7"
     capacity_per_instance = 1 # one job at a time in a VM
     max_use_count = 1         # and never a second one
     max_instances = 2         # the most VMs at once
@@ -159,7 +159,7 @@ sudo gitlab-runner restart
 
 On an [SELinux host](docs/operations.md#selinux-hosts), use the commands given there.
 
-A new minor version, such as 0.6, may rename, change or remove a key. Read its [release notes](https://gitlab.com/dunn.dev/fleeting-plugin-libvirt/-/releases) before you change the version in `plugin`. A patch release never does this. If you use the [reaper](docs/operations.md#leftover-vms), copy the new plugin for it too.
+A new minor version, such as 0.7, may rename, change or remove a key. Read its [release notes](https://gitlab.com/dunn.dev/fleeting-plugin-libvirt/-/releases) before you change the version in `plugin`. A patch release never does this. If you use the [reaper](docs/operations.md#leftover-vms), copy the new plugin for it too.
 
 Releases from 0.2.1 on are signed with the key below. For an older one, use the command in that tag's README. To check a release with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
 
@@ -167,7 +167,7 @@ Releases from 0.2.1 on are signed with the key below. For an older one, use the 
 cosign verify \
   --key https://gitlab.com/dunn.dev/pipeline/-/raw/main/containers/estate.pub \
   --insecure-ignore-tlog=true \
-  registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.6
+  registry.gitlab.com/dunn.dev/fleeting-plugin-libvirt:0.7
 ```
 
 cosign warns about the transparency log, a public record of signatures, because these signatures are not entered there.
@@ -175,7 +175,7 @@ cosign warns about the transparency log, a public record of signatures, because 
 From 0.5.0 on, a release also has provenance, the signed record of which commit and which CI job built the plugin, and an SBOM, the list of its dependencies, `plugin.sbom.json` on the release page. Both cover the plugin file, not the image around it. To check the installed file, replace PATH with the path that `fleeting list` printed, and set `VERSION` to the release's tag:
 
 ```sh
-VERSION=v0.6.0
+VERSION=v0.7.0
 curl -fLO "https://gitlab.com/api/v4/projects/dunn.dev%2Ffleeting-plugin-libvirt/packages/generic/provenance/$VERSION/plugin.bundle"
 sudo cat PATH > plugin
 cosign verify-blob-attestation plugin --bundle plugin.bundle --type slsaprovenance1 \
